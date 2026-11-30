@@ -2241,8 +2241,9 @@ impl<'a> DwgObjectWriter<'a> {
             .write_bit_short(style.block_content_connection as i16);
 
         self.writer.write_bit_double(style.scale_factor);
-        self.writer.write_bit(style.property_changed);
+        // B is_annotative (DXF 296) comes before B property_changed (DXF 295).
         self.writer.write_bit(style.is_annotative);
+        self.writer.write_bit(style.property_changed);
         self.writer.write_bit_double(style.break_gap_size);
 
         // R2010+ additional fields
@@ -3018,7 +3019,6 @@ impl<'a> DwgObjectWriter<'a> {
             self.writer.write_bit(geo.civil_unknown_flag1);
             self.writer.write_2raw_double(geo.civil_zero_point1);
             self.writer.write_2raw_double(geo.civil_zero_point2);
-            self.writer.write_bit(geo.civil_unknown_flag2);
             self.writer.write_bit_double(geo.civil_north_angle_degrees);
             self.writer.write_bit_double(geo.civil_north_angle_radians);
             self.writer.write_bit_long(geo.scale_estimation_method);

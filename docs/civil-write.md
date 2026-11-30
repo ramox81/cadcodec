@@ -642,18 +642,24 @@ texts:   "Point Group Query - <name>", "", the k constants, then the
 The tree the texts list is the one the application reads from the text:
 NOT before AND before OR, left to right (`a OR b AND c` is `a OR (b AND
 c)`; `a AND b AND c` is `(a AND b) AND c`). The application refuses `AND
-NOT` and `OR NOT` ("Unsupported property name found") and other
+NOT` and `OR NOT` ("Unsupported property name found"; live-attested
+2026-11-29 through `CustomPointGroupQuery.QueryString`: a
+`PointGroupQueryParserException` at the NOT, `Position` 21/22) and other
 operators ("Invalid operator found"); a query opening with two
 parentheses gets an extra record and an empty constant (PQ02 D4): the
 application keeps each parenthesis beyond one per comparison as a
 comparison with an empty text, and lists such queries so itself (PQ04:
-`((PointNumber>=2))` reads back as `(''  (PointNumber>=2)  '')`, a
-comparison closing two parentheses gains a trailing `''`); they are
-neither read nor written; names are kept in lower case; the custom query
+`((PointNumber>=2))` reads back as `(''  (PointNumber>=2)  '')`). Those
+comparisons are sentinels: their record's header is value type 7, flags
+0xff, twelve zero bits, class 0, number bit 0, comparison code 0 and
+joint 0, they have no leaf, and the record (or head) before one carries
+`0011111` in its seven tail bits — byte-verified 2026-11-29 against
+application saves of both forms, which acadrust's writer reproduces bit
+for bit. acadrust reads and writes them; a NOT elsewhere stays refused.
+Names are kept in lower case; the custom query
 names are PointNumber, PointElevation, RawDescription, FullDescription and
 Name. The writer puts an OR under an AND or NOT and an AND under a NOT in
-parentheses and refuses a NOT elsewhere and a comparison opening or
-closing two parentheses; every query of PQ01 to PQ03 reads and is written
+parentheses; every query of PQ01 to PQ03 reads and is written
 back bit for bit. E-PQ1 (a new drawing, six points, seven custom groups:
 parentheses, a leading NOT before a comparison and a group, an OR put in
 parentheses, name, raw and full description patterns, precedence without
@@ -882,8 +888,17 @@ line of `overlap_in` along the incoming road's offset line (negative to
 its left), a free arc of `radius` fitted between the lines, and a line of
 `overlap_out` along the outgoing road's offset line (negative to the left
 of its stationing), run along the outgoing road's stationing (`forward`)
-or against it. The parents get no anchors. The record is an alignment of
-those three elements whose type block is `BL 3` and the connection block:
+or against it. When a lead's overlap reaches past its road's line element
+into a fixed arc that continues it (the road keeps its start, middle and
+end), the lead gains that arc's stretch before (incoming) or after
+(outgoing) the line: a fixed arc through the points the arc takes at the
+lead's offset, ending (incoming) or starting (outgoing) at the offset
+line's junction with the arc, its elements then the arc, the line, the
+free arc and the other lead (ids in chain order; the application's rebuilt
+curb returns keep the arc's points the same way, Intersection-Edit-Corridor
+NE and NW). The parents get no
+anchors. The record is an alignment of those elements whose type block is
+`BL 3` and the connection block:
 
 ```text
 side (incoming, then outgoing): [B backward (outgoing only), B ...],
@@ -1951,6 +1966,14 @@ line is a member of the site's container like an alignment or a feature
 line; its inside becomes a new face of the container's topology, and the
 parcel (an `AECC_PARCEL` named `AeccImpFace` with the site as its second
 reference) points at that face.
+
+`add_parcel_meeting(doc, site, vertices, layer)` is the same writer with
+`add_lot_line`'s meet semantics: the ring may cross or touch the site's
+other lot lines, each is split where they meet, the faces they cut are
+split and the parcels of the parts are written. It returns every parcel
+the ring makes (one for a ring that only touches its neighbours, the cut
+parts plus its own when it crosses them). This is the form for survey
+parcel outlines that share their boundaries with already-placed parcels.
 
 ```text
 lot line (AECC_PARCEL_SEGMENT):
@@ -4024,16 +4047,43 @@ samples store for a drawing without named groups; its 195 main bits are
 the samples' bit for bit.
 
 A named grading group is the same class with the head `BL
-0x80000000 | name tag` and a settings body the application saves per
-record, in two layouts: a short one, 85 bits before the class tail (two
-records, equal but three bits at one offset — values 3 and 4 over a
-two-member and a three-member record) and a long one, an ~83-bit constant
-head followed by a run that differs in every record and changes when the
-application touches the group. No programming interface reads the body
-(the group proxy is a plain `DBObject`: name, description, used), so
-nothing maps it; the writer writes none. A group record with members
-would also need member gradings, which no writer of this crate produces
-(§6a).
+0x80000000 | name tag`. The body a freshly created group stores
+decomposes (the 2026-11-29 named-group harvest: a user capture of the
+create flow, `NAMEDGROUP-CAPTURE-01`, against the short-layout tutorial
+records): after the head, everything is create-form constants —
+
+```text
+BS 0x04BE, BL 0x80000000 | name tag, BL 0, BL 0,
+BL 0x20 (byte form), BL 0x80 (four-byte form),
+23 zero bits, BL 0, one 0 bit, the 77-bit class tail  (203 bits)
+handles: the parcel (soft pointer; null without gradings), then the
+  member gradings (soft pointers)
+strings: [name, ""]
+```
+
+The 77-bit tail ends every observed `AECC_GRADING_GROUP` record (the
+tree form's 139 bits carry it as their own tail). The other short-layout
+tutorial record stores the fourth word as a byte-form `BL 0x60` with a
+longer zero run — the same 137 bits after the two `BL 0`s, split
+differently — which stays outside the create form. The long layout (two
+constant words then a run that differs in every record and changes when
+the application touches the group) is per-record save-state and is not
+written. `add_grading_group_named` writes the empty-membership form —
+the state the application's own create-empty flow stores (Grading-6.dwg)
+— and lists the record in the tree under a fresh name tag (the smallest
+positive one no record of the drawing uses; the tree's member entry and
+the group head carry the same tag). Member gradings stay unwritten: no
+writer of this crate produces a grading with verified references (§3p).
+
+Adopted end to end (2026-11-29, the leg the writer shipped with): open
+without a message, audit 0, both records managed `AeccDbGradingGroup`s
+with the group's name readable through the API verbatim; one
+application save renumbers the name tag (the tree's entry and the group
+head keep agreeing) and normalizes the create-form body to the
+application's 195-bit empty-group resave form (byte-form 0x40 word,
+longer zero run, same class tail — the reader's adopted-form fixture).
+The head flag bit, texts, parcel slot and tree member triple survive
+the save unchanged.
 
 ## 3p. The minimal grading entity (the adopt-test writer)
 
@@ -4099,6 +4149,62 @@ to it), so the writer refuses non-null references.
 |---|---|
 | the minimal grading (skeleton of Grading-3A.dwg's 13da record, the record's own anchor; E-GW1) in a new drawing | opens without a message; AUDIT 0 null-or-erased references; the API lists a managed `Grading` with the written handle; the application save keeps the skeleton bit for bit and normalizes the counters and run; the saved record re-parses under the grammar |
 | the same with the second anchor (13ea's) and the 744-bit source's skeleton (Grading-4.dwg's c89) | the class streams are the source records' bit for bit (codec gate); not app-checked |
+
+## 3q. Mass haul lines
+
+`add_mass_haul_line(doc, group, style, name, free_haul, curve, guid, layer)`
+writes a mass haul line (`AECC_MASSHAULLINE`, an entity in model space) in
+the record form the wizard's create path stores (the fresh line of
+Mass Haul-2.dwg's 2026-11-27 recreate, handle 0x6657). `curve` is the
+balance curve as (station, cumulative volume) pairs over strictly
+increasing stations, `free_haul` the head's free-haul distance (500 in the
+create sample, 300 in the tutorial's original), `group` the line's sample
+line group and `style` its mass haul line style (the create sample
+references the group and style its own line references — both read back
+from a written line's references), `guid` the record's second GUID (the
+application assigns sequential ones; a caller passes its own — the
+application keeps a written one).
+
+```text
+BL 80, 0, 80, 80, 0, BL 0x10025F04, BL 0x40809313, 2 bits 0, BL 0,
+GUID 1 (128 zero bits — the create path's form; the tutorial's original
+  reads all ones), 2 bits 3, GUID 2, 127 zero bits,
+BD free haul, BL 1, BL 0, BL n,
+n x {BD station, BD volume, BD 0},
+BL n-1, BD 0, (n-2) x {BL i, BL i}, BL n-1, BL n      (vertex table 1),
+the curve again (the drawn polyline 1, bit-verbatim),
+BL n-1, BD 0, (n-2) x {BL i, BL i}, BL n-1, BL 0      (vertex table 2:
+  the free-haul display polyline is EMPTY on the create path — the
+  application draws its 166-vertex construction when it regenerates the
+  display, which is the update path and is not written),
+13 x BD 0, BD curve volume min, BD curve volume max,
+the 19-bit closing run of the section and sample line records
+references: soft 0, soft group, soft style
+texts: "AeccImpMassHaulLine", "", name, ""
+```
+
+The word after 0x10025F04 is per-record and unnamed: 0x40008337 in the
+tutorial's original, 0x40800730 after a resave, 0x40809313 in the fresh
+create — not derivable from the curve, the free haul or the display data
+(three values over a bit-identical curve). The writer emits the create
+path's word; the application rewrites it on its first save.
+
+Reference check (Civil 3D 2027, one open/audit/save cycle over a copy of
+Mass Haul-2.dwg with the written line added by the codec, 2026-11-27):
+
+- opened write-intent in 1.9 s without a dialog; the census lists the
+  written handle as a managed `Autodesk.Civil.DatabaseServices.
+  MassHaulLine` (not a zombie) with `Name` and `StyleName` read back
+  (`COUNT MassHaulLine=2 MassHaulView=1`), and the audit counts 0
+  null-or-erased references; `Database.SaveAs` accepted the save on the
+  first attempt.
+- the application save kept the class stream bit for bit except the head
+  word (0x40809313 → 0x4000142a; 9 bits of the 41,113-bit grammar span),
+  normalized the common data region to its own form, and kept the written
+  GUID; its own line's record in the same save differs in 3 of 14,258
+  bytes from the codec-written file.
+- the saved records re-parse under the reader's grammar; the written
+  line's curve reads back value-identical.
 
 ## 4. Reference check
 
@@ -4281,8 +4387,8 @@ taken from the records and checked bit for bit against them.
 | intersections of two crossing roads and tee junctions, siteless or on a site, with their offset alignments, locking and intersection actions, location label, curb returns and curb return profiles | yes (stations, angles) | yes, with the drawing's intersection style or the default one (§3k, §2c) | yes (§3k, §2c) | not needed | corridor regions |
 | gravity pipe networks: every structure and pipe family of the default parts list, every catalog pipe size, structures of any catalog size, connections | partly (part positions, pipe ends, connector counts, part definition fields) | yes (a new drawing gets the default parts list and styles, §3m) | yes (§3m) | not needed (the application recomputes outlines, lengths and extents) | the catalog's body solids |
 | pressure networks: every pipe, elbow, tee, cross and gate valve size of the default catalog (straight and curved pipes), connections | yes (ports: positions, directions, joint sizes, connections; pipe ends and bulge, part positions and rotations) | yes (a new drawing gets the default pressure part list and styles, §3n) | yes (§3n) | not needed | part kinds of other catalogs, the catalog's body solids |
-| gradings: the root group tree | yes (§3o) | yes (the empty form, §3o) | yes (opens without a dialog, audit clean, the API reads the record as the grading-group class under its default name, an application save keeps it bit for bit) | not needed | named groups (§3o); gradings, mass haul (§6a) |
-| mass haul | partly (mass haul line and view frame) | no | — | — | no controlled samples (§6a) |
+| gradings: the root group tree | yes (§3o) | yes (the empty form and the empty-membership named group, §3o) | yes (the empty form: opens without a dialog, audit clean, the API reads the record as the grading-group class under its default name, an application save keeps it bit for bit; the named group: this round's adopt leg) | not needed | member gradings (§3o); gradings, mass haul (§6a) |
+| mass haul lines (the create path) | partly (mass haul line and view frame) | yes (§3q) | yes (§3q: managed MassHaulLine, name and style read back, audit 0, save accepted; the app save rewrites only the unnamed head word) | not needed | the view (`AECC_MASS_HAUL_VIEW`) and the update path's 166-vertex display construction (§6a); the line style record |
 
 ### 6b. Options per kind
 
@@ -4302,7 +4408,8 @@ Corridors are listed in §3i-a.
 | point groups | number ranges (`2-6`) | yes | as a number list | the application stores the range as its numbers |
 | point groups | overrides: point style, label style, fixed elevation, raw description; locked points; classifications applied (none, all, one) | yes | yes | §3 (point groups) |
 | point groups | custom queries: AND, OR, parentheses, a leading NOT over number, elevation, descriptions and name | yes | yes | §3 (custom queries) |
-| point groups | custom queries with a comparison opening or closing two parentheses | no | no | the application stores the extra parenthesis as an empty-text comparison and shows it in its own query text (PQ02 D4, PQ04); not written |
+| point groups | custom queries with parentheses beyond one per comparison (nested, doubled) | yes | yes | the application stores each extra parenthesis as an empty-text comparison (a sentinel record, no leaf, a 0011111 marker before it) and lists/answers the query (PQ02 D4, PQ04; byte-verified against application saves and live-read 2026-11-29); acadrust writes and reads them bit for bit |
+| point groups | custom queries with `AND NOT` / `OR NOT` | no | no | the application's own query text refuses them (`PointGroupQueryParserException` "Unsupported property name found", live-attested 2026-11-29; the record's joint byte holds AND/OR **or** NOT, not both) |
 | point groups | case-sensitive matching of description patterns (standard and custom queries) | yes | yes | §3 (point groups; PC01) |
 | point groups | case-sensitive matching of name patterns, elevation and description overrides from a property or extended data | partly | no | not sampled |
 | TIN surfaces | points added to the surface | yes | yes | §3c |
@@ -4388,8 +4495,8 @@ Corridors are listed in §3i-a.
 | gravity pipe networks | the catalog's body solids | partly | no | §3m; the writer writes a box or cylinder scaled from the family's; where the family's own body is as wide as its frame rather than its walls (rectangular slab top structure: 24 inch frame over 21 inch walls) the scaled box keeps that ratio instead of following the frame |
 | pressure networks | every size of the default catalog (straight and curved pipes, elbows, tees, crosses, gate valves), connections | yes | yes | §3n |
 | pressure networks | parts of other catalogs | partly | no | §3n; a pressure parts list is bound to its catalog and the programming interface neither sets a drawing's catalog nor adds another catalog's sizes (`PressurePartList.AddPart` takes the list's own) |
-| gradings | criteria; the root group tree; named groups; gradings | partly (criteria, the root group tree) | yes, the root group tree's empty form | §3o (open, audit, API name, application save); the named groups' settings body: §3o, §6a |
-| mass haul | line and view | partly | no | §6a |
+| gradings | criteria; the root group tree; named groups; gradings | partly (criteria, the root group tree, the named group's create form) | yes, the root group tree's empty form and the empty-membership named group | §3o (open, audit, API name, application save); the named group's member gradings: §3o, §6a |
+| mass haul | line and view | partly | yes, the line's create path (§3q) | §3q (managed MassHaulLine, name/style read back, audit 0, save accepted); the view and the display construction: §6a |
 | label styles | the defaults of a new drawing (§2b) | partly | yes | §2b |
 | label styles | settings: visibility, layer, text style, orientation, insert option, plan readability, leader, dragged state; text components' contents, height, offsets, angle, attachment, anchor, color, lineweight, border | yes (every record of the application's style tree and of drawings of older releases) | yes, as copies of a drawing's label style (§2d) | §2d |
 | label styles | pipe, structure and pressure part label styles (plan, profile, section, crossing profile) | yes | yes, as copies (§2d, E-NL1) | §2d |
@@ -4400,7 +4507,7 @@ Corridors are listed in §3i-a.
 
 ### 6a. Gradings and mass haul
 
-No sample of the application's own making could be produced for either:
+No sample of the application's own making could be produced for gradings:
 
 - The programming interfaces create neither: the .NET classes for gradings
   and grading groups have no create methods, the COM interfaces only read
@@ -4417,3 +4524,13 @@ No sample of the application's own making could be produced for either:
   site's topology, computed by the application from the target surface and
   the criteria, so a grading cannot be written by changing values in a
   copied record; the writer would have to build that geometry itself.
+
+For mass haul a wizard-created sample exists since 2026-11-27 (erasing the
+tutorial's line forced the wizard to create: Mass Haul-2.dwg recreated,
+fresh line 0x6657, §3q), and the line's create path is written. What is
+left there: the mass haul view (`AECC_MASS_HAUL_VIEW`, whose create form
+needs the graph-layout record and its style class mapped) and the update
+path's derived display data — the 166-vertex free-haul construction, whose
+vertex order, resampling step and smaller paths are unnamed, and whose
+derived stations differ from any interpolation of the stored curve by
+1-2 ULP (2026-11-26).

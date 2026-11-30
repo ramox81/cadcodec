@@ -975,7 +975,7 @@ fn dynamic_block_cpp_name(name: &str) -> &'static str {
         "BLOCKLOOKUPGRIP" => "AcDbBlockLookupGrip",
         "BLOCKROTATIONGRIP" => "AcDbBlockRotationGrip",
         "BLOCKMOVEACTION" => "AcDbBlockMoveAction",
-        "BLOCKROTATEACTION" => "AcDbBlockRotationAction",
+        "BLOCKROTATEACTION" => "AcDbBlockRotateAction",
         "BLOCKSCALEACTION" => "AcDbBlockScaleAction",
         "BLOCKVISIBILITYGRIP" => "AcDbBlockVisibilityGrip",
         "BLOCKVISIBILITYPARAMETER" => "AcDbBlockVisibilityParameter",
@@ -6378,10 +6378,10 @@ impl<'a> SectionReader<'a> {
                             DataTableCellType::Double => value.real = fields.f64(section, 40),
                             DataTableCellType::Text => value.text = fields.string(section, 3),
                             DataTableCellType::Point => value.point = fields.point3(section, 10),
-                            DataTableCellType::ObjectId => {
-                                value.handle = fields.handle(section, 331)
-                            }
-                            _ => unreachable!("cell type checked above"),
+                            kind => match kind.dxf_handle_code() {
+                                Some(code) => value.handle = fields.handle(section, code),
+                                None => unreachable!("cell type checked above"),
+                            },
                         }
                         rows.push(value);
                     }
@@ -7112,6 +7112,15 @@ impl<'a> SectionReader<'a> {
                             let object =
                                 self.read_dynamic_block_object_dxf(name, document.version)?;
                             if let DynamicBlockData::VisibilityParameter(parameter) = &object.data {
+                                // The parameter's own type has no reactor
+                                // list: its reactors go where the DWG reader
+                                // keeps them, and both writers take them from
+                                // there.
+                                if !object.reactors.is_empty() && !parameter.handle.is_null() {
+                                    document
+                                        .reactors_by_handle
+                                        .insert(parameter.handle, object.reactors.clone());
+                                }
                                 document
                                     .block_visibility_params
                                     .insert(parameter.handle, parameter.clone());
