@@ -1,5 +1,7 @@
 //! Display list produced by [`compile`](super::compile).
 
+use std::sync::Arc;
+
 use crate::types::{Handle, Vector2, Vector3};
 
 use super::visual_style::ResolvedVisualStyle;
@@ -41,6 +43,11 @@ pub enum DrawPath {
 
 /// Resolved stroke appearance. Dash lengths are already multiplied by
 /// `LTSCALE` and the entity linetype scale, before alignment fitting.
+///
+/// Primitives hold it behind an [`Arc`]: [`compile`](super::compile) resolves
+/// each distinct style once and every stroke or fill that looks the same
+/// shares it, so a sheet with millions of dashes keeps one copy of each layer
+/// name. Fields read through the `Arc` as before (`stroke.style.layer`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Style {
     pub layer: String,
@@ -88,7 +95,8 @@ pub enum CurvedSurface {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fill {
     pub triangles: Vec<Vector3>,
-    pub style: Style,
+    /// Shared with every primitive of the same appearance, see [`Style`].
+    pub style: Arc<Style>,
     pub source: EntityRef,
     pub path: DrawPath,
     /// Paint the view background. Wipeouts use this so they cover earlier fills.
@@ -139,7 +147,8 @@ pub struct Stroke {
     pub closed: bool,
     /// A zero-length mark from a linetype dot.
     pub dot: bool,
-    pub style: Style,
+    /// Shared with every primitive of the same appearance, see [`Style`].
+    pub style: Arc<Style>,
     pub source: EntityRef,
     pub path: DrawPath,
     /// Analytic geometry. Empty means `points` are straight segments.
@@ -179,6 +188,11 @@ pub struct GlyphRun {
     pub oblique: f64,
     pub backward: bool,
     pub upside_down: bool,
+    /// File name of the font that was resolved, lower case, for example
+    /// `"arial.ttf"`. Look the bytes up in [`Scene::fonts`] or in your own store.
+    pub font: String,
+    /// Path of the font on disk. Empty when the font came from
+    /// [`CompileOptions::font_files`](super::CompileOptions::font_files).
     pub font_path: std::path::PathBuf,
     pub rgb: [u8; 3],
     pub aci7: bool,
@@ -208,12 +222,26 @@ pub struct Scene {
     pub pictures: Vec<Picture>,
     pub fallbacks: Vec<FallbackEntry>,
     pub skipped: Vec<SkippedEntity>,
+    /// TrueType fonts that glyph runs use and that came from
+    /// [`CompileOptions::font_files`](super::CompileOptions::font_files),
+    /// keyed by [`GlyphRun::font`].
+    pub fonts: Vec<(String, std::sync::Arc<[u8]>)>,
+    /// File names of fonts a text style asked for that were found neither in
+    /// `font_files` nor in `font_dirs`. Their text is drawn with the stroke font,
+    /// except for shape files: complex linetypes leave those shapes out and keep
+    /// their dashes, or draw continuous when only dots and gaps would be left.
+    pub missing_fonts: Vec<String>,
     pub visual_style: ResolvedVisualStyle,
     /// Provisional model-space pixels per millimetre of lineweight.
     /// Replaced when the AutoCAD lineweight chart is calibrated.
     pub model_lineweight_px_per_mm: f64,
     /// Drawing units per millimetre of lineweight. Zero in model space.
     pub sheet_units_per_mm: f64,
+    /// Stroke vertices produced by linetype dashes (each dash and dot of a
+    /// fitted pattern), counted when emitted, before a viewport clips them.
+    /// Lets a caller weigh what the linetypes cost and compile again without
+    /// them ([`CompileOptions::linetypes`](super::CompileOptions::linetypes)).
+    pub dash_vertices: usize,
 }
 
 impl Scene {
