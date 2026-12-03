@@ -868,6 +868,36 @@ bulge differ from the application's in the last bits. An alignment that refers t
 while it opens the drawing (A1); a companion without its topology is
 refused (`Errors Found`, A6).
 
+### Feature-style root (`AECC_FEATURE_STYLE`)
+
+The drawing's feature-line style collection — one `AECC_FEATURE_STYLE`
+record per drawing, owned by the style tree's feature-styles node. The
+application's records open like the companions' but list the drawing's
+feature-line styles as children and carry the site container's EMPTY
+body after the head (no table points, no elements, no graph):
+
+```text
+BS 0x04BE, BL 30 (the collection's own key, the default-style id),
+BL n, n x BL (each child's key in the collection with the vendor
+             records' 0x80000000 flag), BL 0 (the second list),
+BL 32, 7 bits 0111010, BL 1, BL 0 (table: next free key 1, no points),
+BL 1, BL 0 (no elements), BL 0x80000001,
+nodes BL 1, BL 0, BL 0, edges BL 1, BL 0, faces BL 2, BL 0,
+BL 0, 3 x {BL 1, BL 100}, 6 x BL 1, 6 x BL 0   (the empty-collection
+                                                 closing; the
+                                                 companions' variant
+                                                 pairs BL 1, BL 100 six
+                                                 times)
+handles: the children (soft pointers)
+strings: "", then each child's GUID (32 hexadecimal digits)
+```
+
+`write_feature_style_root` writes this form (`feature_style_root` reads
+it); a root read from an application drawing re-encodes its main stream
+bit for bit. The 161 corpus records (one per drawing, 44 to 3597 bytes,
+413 children) decode, every child an `AECC_FEATURE_STYLE` record owned
+by the root.
+
 ### Alignment types
 
 `add_alignment_of_kind(doc, name, vertices, curves, kind, layer)` writes a
@@ -1578,21 +1608,31 @@ section after the stamp in the design form's layout — `BL 7` (0x47 for a
 range), `BD start, BD end, BD 30, BD offset, BD 0`, `3 x BS 0`, the 10
 criteria bits, then the chain: `BL n` and n fixed-tangent records (the
 design grammar's tangent form, ids `1..n`, each record's `previous`/`next`
-its neighbours, `2RD start, 2RD end` chaining end to start — n points,
-n - 1 records). The application's own records keep this section
-(Assembly-2a's "Centerline EG": 324 records for 325 points) and the writer
-reproduces it bit for bit: written from the chain the decoder reads of
-the application's record, the section from the kind word after the
-138-bit stamp to the entries' last bit equals the recorded one (the
-stamp slot keeps the crate's own 63 zero bits, `BD 2`, 9 bits — the
-application's records vary inside the 138-bit slot). The chain's
-elevations are RECORDED data, not computed ones — of that record's 325
-points only 44 match a fresh `TinSurface.FindElevationAtXY` bit-exact
-(live-verified 2026-11-30, worst delta 2.13e-3 ft) — so a written chain
-round-trips through the reader's `profile_surface_chain` bit-exact. Two
-or more points with increasing stations; the writer refuses chains the
-record's grammar would refuse (a point short of two, non-finite or
-out-of-bounds values, non-ascending stations).
+the neighbours it shares its points with, `2RD start, 2RD end` chaining
+end to start — n points, n - 1 records). The application's own records
+keep this section (Assembly-2a's "Centerline EG": 324 records for 325
+points) and the writer reproduces it bit for bit: written from the chain
+the decoder reads of the application's record, the section from the kind
+word after the 138-bit stamp to the entries' last bit equals the
+recorded one (the stamp slot keeps the crate's own 63 zero bits, `BD 2`,
+9 bits — the application's records vary inside the 138-bit slot). The
+chain's elevations are RECORDED data, not computed ones — of that
+record's 325 points only 44 match a fresh `TinSurface.FindElevationAtXY`
+bit-exact (live-verified 2026-11-30, worst delta 2.13e-3 ft) — so a
+written chain round-trips through the reader's `profile_surface_chain`
+bit-exact. Two or more points whose stations do not fall; the writer
+refuses chains the record's grammar would refuse (a point short of two,
+non-finite or out-of-bounds values, falling stations).
+
+A pair of equal stations in `chain` is a resampled joint and writes the
+application's kind-5 offset-sampled form (`BL 5`; Profile-6C's "EG -
+Surface - -25.000 (4)": 137 records, 13 joints, 151 points): the joint
+takes no record of its own — the next record starts at the landing (the
+second point's elevation), and the link words break at the joint the way
+the application's own records break them. A decoded kind-5 record reads
+back through the chain with the landings as points, so a written chain
+round-trips bit-exact. A joint may not lead the chain, end it, or meet
+another joint (each landing starts and ends a record).
 
 ### Offset profiles
 
@@ -4402,6 +4442,302 @@ also identical across databases is unproven (the one-context-change
 experiment is the named follow-up); the writer never needs the answer,
 since it carries the block from the drawing's own figure.
 
+The survey-figure tests pin hand-built synthetic streams (the
+vendor-content ruling, PR #852 review 2026-12-01: the app-capture stream
+extracts and traverse constants PR #738 originally shipped cannot
+redistribute in the repository). The synthetic streams follow the record
+grammar above with made-up context blocks and traverse values at the
+capture records' frame shapes; the bit-exact comparison against the
+capture records themselves — the writer reproducing the capture pins
+behind the carried context, the quantizer tracking the records' graphic
+corners — runs against the capture drawings directly, behind the
+`ACADRUST_SVFIG_CAPTURES_DIR` environment variable (the directory holding
+the svfig capture's `state1.dwg` and `captures.dwg`), and is skipped
+without it.
+
+## 3s. Stormwater controls (pond, underground storage, channel)
+
+`add_pond(doc, origin, outline, style, layer)` (and `add_underground_storage`,
+`add_channel` with the same shape) writes a stormwater control
+(`AECC_POND` / `AECC_UNDERGROUNDSTORAGE` / `AECC_CHANNEL`, an entity in
+model space): the placement origin, the closed outline (the first point
+repeated at the end), the identity-frame axes, the style hard pointer
+(null when no `AECC_POND_STYLE` handle is given — the application
+substitutes its default) and the graphic image under the family's schema
+word (`AeccDbPond (AeccStormWaterControl130)`, kind 3 for the area
+controls, 8 for a channel). The name is not in the record (it lives in a
+sibling `AECC_COMPONENT` record — the context writers below), and the
+hydraulic parameters are not persisted anywhere: the application derives
+them.
+
+```text
+head: BL 80, 0, 80, 80, 0, BL 0x10025F04, BL 80, flags (pond 0011,
+  storage/channel 0010),
+class keys (pond: BL 0x0B001081 + 2 values, BL 0x100A9100, BL 0x040A9091;
+  the storage's and channel's own two key groups),
+terminator and family tail (each tail includes the one-byte-form BL 0
+  terminator — BL byte-code + a zero byte, not the two-bit zero the
+  #641-era forms ended with):
+  pond/storage — the 174-bit pond tail: three zero words, the constant
+          word 0x54D4D48B, the coda (the storage's recorded body is the
+          pond's minus the pond's extra key-list block, every other bit
+          identical)
+  channel — a 123-bit zero run and the 17-bit block 01011111000000100
+          (the pond tail's final 17 bits; no 0x54D4D48B word), 150 bits
+references: hard style (null when none), soft 0, hard owner 0
+texts: "AeccImpPond" / "AeccImpUndergroundStorage" / "AeccImpChannel"
+  (the family's own implementor word), "", "", "1.0.0"
+```
+
+The pond's 174-bit tail is the construction gate. The record written
+without it is retained but never constructed, and the adopt-bisection
+across every emittable context subset (seven variants V0–V6: the
+extension dictionary, the identity/basic/outlet/connection component
+records, the drawing-level component-versions and schema-root tables, the
+drainage connector) moved nothing — the application dropped the
+unconstructed record entirely on its own save (artifacts
+`2026-12-01T00-2x_swadopt`). The tail is hex-identical in every
+app-written pond on record (the DE-2026 control, both
+`DE_Regenwassersteuerung_2027` sample ponds, and the fresh-drawing oracle
+`C:\Temp\pond_native.dwg`, md5 `90cbfc57…` — the user's one-pond
+fresh-drawing save, artifacts `2026-12-01T02-5x_pondnat`), a constant
+save-state emittable per the create-form-constant precedent
+(#690/#708/#3766). Written with the tail, the pond constructs as a
+managed `AECC_POND` row — enumerated, no proxy, no zombie, audit clean —
+and survives the application's own managed SaveAs and a fresh reopen at
+every staged composition (the bisection legs V7a tail-only, V7b + the
+four default-pond records, V7c + the style family: all constructed, all
+survived; artifacts `2026-12-01T02-6x_pondv7`). The earlier ✅wL limit on
+the stormwater records — "live adoption needs the model context / the
+construction gate is app-internal with no record-level handle" — rested
+on the V0–V6 variants alone and its premise is disproven: the gate was
+the entity-body save-state tail, not the records and not the style.
+
+Only the per-instance 2-word pair inside the pond's key `0x0B001081`
+varies per app file (a GUID/timestamp-like pair); the writer records the
+DE-2026 pair, as attested a form as any, and the application preserves
+the written form and recomputes only its private pair on save. The
+storage and channel bodies carry no per-instance words at all.
+
+**Storage and channel tails.** The storage family's recorded body ends
+in the pond's 174-bit tail itself: both `DE_Regenwassersteuerung_2027`
+sample-drawing storages write bit-identical 314-bit bodies whose
+post-key region is the pond tail bit for bit (artifacts
+`2026-11-29T03-0x_swvar`, `2026-11-29T14-5x_channel` — the dumper
+validated 41/41 against the prior harvest's dump), the storage body
+being the pond's minus the pond's extra key-list block (112 bits by the
+recorded primitive sizes) and nothing else, and the DE-2026 control's
+storage body ends in the same constant `…0x54D4_D48B` coda run as its
+pond at the same −112-bit structural delta. The channel family's
+recorded body ends in its own 150-bit tail — the same one-byte-form
+terminator, a 123-bit zero run, and the 17-bit block
+`01011111000000100` (the pond tail's final 17 bits; the channel form
+carries no `0x54D4_D48B` word, and in the 2026 control the channel's
+word region is zeros exactly where the pond and storage carry the word)
+— bit-identical across every recorded 2027 channel: three instances in
+two drawings (`variants2027.dwg` and the user's two-channel capture
+`channels2.dwg`) with freely varied origins, extents, wall heights and
+reach parameters (artifacts `2026-11-29T14-5x_channel`). Both are
+constant save-states on record, emittable per the same precedent; the
+writers emit them. Against the recorded totals: the recorded post-head
+payload figures are 426 (pond), 314 (storage) and 290 (channel) bits —
+each the written class body minus the 10-bit one-byte-form `BL` first
+head word (`0x50`) the dumper reports separately as `head=` — and the
+roundtrip test asserts every written body's total length against its
+family's recorded figure, so a dropped key group or a shortened tail
+run fails the test rather than comparing against its own constant.
+The host-side construction legs that proved the
+pond's tail the gate (the V7 legs) are pending for both families — the
+storage and channel records are written in their recorded
+constructible-form bodies on the constant evidence, with the adopt
+legs to be run when the bridge frees up.
+
+The optional staged additions (`stormwater_context`, each independently
+emittable) complete a written pond to the application's own minimal-pond
+form; the bisection showed they are payload, not gate:
+
+- `attach_extension_dictionary` + `add_identity_component` (the record
+  that carries the object's *name*), `add_basic_analysis_parameters`,
+  `add_outlet_details`, `add_connection_component`,
+  `add_drainage_connector`, `set_connection_connector` — the component
+  records, their payloads bit-identical across every recorded instance
+  (the 2027 N-variant drawings and the 2026 control) while names and
+  footprints varied freely;
+- `add_depth_area_volume_table`, `add_volume_geometry_component`,
+  `attach_stage_storage_design_table`, `attach_mesh_data_schema` (+
+  `attach_pond_native_records`) — the four records the application's own
+  fresh-drawing pond carries, captured from it single-instance (the
+  default pond's forms; their contents are app-computed from the drawn
+  contour, so presence is attested, payload-correctness beyond the
+  default pond is not);
+- `attach_component_versions`, `attach_schema_root` — the drawing-level
+  tables;
+- `attach_pond_style` / `attach_pond_style_chain` /
+  `attach_pond_style_families` / `set_pond_style` — the pond style
+  family (handle-templated from the captured 2027 records) and the
+  entity's style pointer.
+
+Limits: the graphic metafile the application writes over a constructed
+pond on its own save is regenerated into a leaner form (kind word 2, no
+schema-text section) that the typed decoder does not yet read — the
+class body stays intact, and the regeneration is the application's
+behavior on its save, not something the writer emits; the storage and
+channel writers emit their families' recorded tails but their
+host-side construction legs are pending (unproven adopt, the pond's V7
+legs not yet replayed for either family); the per-instance key pair
+stays app-private.
+
+## 3t. Parcel segment labels (the attached auto-label create form)
+
+`add_parcel_segment_label(doc, labeled, style, alt, segment_index,
+fraction, position, layer)` writes a parcel segment label
+(`AECC_PARCEL_SEGMENT_LABEL`, an entity in model space) in the attached
+auto-label form the application's "Add Labels" command stores — 546 of
+the corpus's 581 parcel segment labels (Assembly-1b/1c and
+Project Management-1.dwg: 182 each). `labeled` is the lot line
+(`AECC_PARCEL_SEGMENT`) the label anchors, `segment_index` its 0-based
+segment and `fraction` the position along it in `[0, 1)` (the
+application's auto labels use 0.5 — the lot-line midpoint — on all 546),
+`style` and `alt` the drawing's two `AECC_LABEL_COLLECTOR_STYLE`
+objects, and `position` the text anchor in drawing units (the
+application puts it at the segment's midpoint).
+
+The record is the general segment label's family shape with every field
+from the ratio on displaced by exactly 81 bits (the general label's map:
+§3-family head, then ratio → 254 bits → BD 0.025 → 66 → BD 0.05 → 66 →
+next field; the same spacings here):
+
+```text
+BL 80, 0, 80, 80, 0, BL 0x10025F04, BS 0x64   (state word)
+127 zero bits                                 (the anchor run: ZERO on
+  129 of the caps' 546 records — the create form written here)
+145 constant bits                             ([205..350) of the body)
+BD ratio = segment index + fraction           (raw form)
+320 constant bits                             (contain the two constant
+  BDs 0.025 and 0.05 at [604..670) and [670..736))
+BD anchor X, BD anchor Y                      (raw form)
+178 constant bits                             ([868..1046))
+references: soft 0, soft 0, soft lot line, hard 0, hard self, soft 0,
+  hard 0, hard style, hard alt
+texts: "AeccImpParcelSegmentLabel", "", "", ""
+```
+
+Evidence (the 2026-12-01 field-map round, artifacts
+`2026-12-01T03-1x_pslmcp` + `2026-12-01T21-0x_gslcap_fieldmap`): the
+ratio's fraction is the lot-line midpoint — 0.5 to within f64 rounding
+(bit-exact 0.5 on the low indexes; a few ULP once index + fraction
+rounds) — and its integer part runs 0..14 on all 546; the three constant
+windows are bit-identical across all 546 records of all three drawings;
+rebuilding a record from its decoded fields reproduces 129 of 129
+zero-anchor records bit-exactly.
+
+The honest boundary: the 127-bit anchor run is unnamed (103 distinct
+values over Assembly-1b's 182 records, correlating with the labeled lot
+line but not derivable from it; the application itself stores zeros
+there on 129 records — the zeroed form written here is an observed
+application output, and the application renders those labels); the state
+word's low bit (0x65 on 26 of the 182, unnamed) is not written;
+Survey-5B's 35 placed/moved labels (states 0x20-0x2F, bodies
+1043..1253 bits with variable-length inserted runs, no 0.025/0.05
+constants anywhere in them) do not fit the map and are not written; the
+general segment label's writer is a separate record (`add_general_
+segment_label`).
+## 3u. The general segment label (the attached form)
+
+`add_general_segment_label(doc, target, position, anchors, style,
+alt_style, layer, scaffold)` writes an `AECC_GENERAL_SEGMENT_LABEL`
+(`AeccDbGeneralLabel`, the note-style label a segment of another entity
+carries) attached to a feature line, from typed fields. The map is the
+2026-12-01 six-state capture (a Save-As chain over one feature-line
+label): after the parcel segments' shared head and schema word
+`0x10025F04` and the one-byte state word 0x20, the attached form carries
+
+```text
+scaffold 269b, BD ratio, scaffold 81b, RC revision, scaffold 64b,
+RC 0x05 (the placement byte), scaffold 27b, BD anchor, BD anchor,
+BD dist, scaffold 112b
+```
+
+- `ratio` is the 0-based segment index plus the fraction of that
+  segment's length; `dist` is the station — the sum of the prior
+  segments' lengths plus the fraction times this segment's length (the
+  capture's labels: 0.18197... x 100.0 = 18.197...; index 2's
+  0.48413... x 75.0 + 250.0 = 286.30988...). The writer derives both
+  from the target's decoded edge geometry
+  (`feature_line_vertices`); the position input is a station (the
+  writer finds the segment and the fraction) or an explicit ratio. A
+  bulged segment's length is the arc its bulge subtends (the capture
+  proves only straight segments).
+- `anchors` are the two anchor doubles, carried from the drawing's own
+  records (the capture's carry 0.025 and 0.05; the corpus's other
+  drawings store other values — not class constants).
+- `scaffold` is the record's five carried bit runs (the `ClassRun`
+  rule: never invented, never interpreted). Their interiors are
+  unmapped, and they differ between drawings, so they are neither
+  computed nor embedded as source constants (the vendor-content
+  ruling): a caller rebuilds them from the drawing's own records. The
+  four attached records of the capture re-encode bit for bit through
+  the writer (class body and text stream) with the distance
+  re-derived from the target's geometry.
+- The references are the capture's nine slots: soft 0, soft 0, the
+  target (soft), hard 0, the record itself (hard), soft 0, hard 0, the
+  two `AECC_LABEL_COLLECTOR_STYLE`s (hard). Texts lead with
+  `AeccImpGeneralLabel`, three empty texts after. The label's drawn
+  position is not in the class body: it rides the common data's
+  graphic-image section, which the writer does not emit (the
+  application regenerates the metafile on its own save).
+
+Refused, named: the dragged-off and reversed forms (their inserted bit
+runs — 104 and 146 bits in the capture, resync-proved as widths — do
+not decompose; #518); survey-figure targets (the corpus's figure labels
+carry ratio indices far past the figure's stored vertex run — the
+application's figure segment enumeration is unmapped); and the corpus's
+other body form: the Survey-4D/5B and Grading-7/8 records are 961-bit
+bodies (placement 0x05, a ratio word at the same offset, different
+anchor doubles) that store no distance word derivable from the target's
+geometry — the census (the writer's tests, `ACADRUST_CIVIL_TUTORIALS_DIR`)
+reads all 78 mounted corpus records as unmapped against the capture's
+form, and the live adopt (build a label, open through the bridge,
+census managed/zombie) is pending-host this round.
+
+## 3u. The grading criteria set (the carrier writer)
+
+`add_grading_criteria_set` writes the two `AECC_GRADING_CRITERIA_SET`
+records the application's own save of a criteria-set drawing stores:
+the collection wrapper (version word, byte-form `BL 0x65`, byte-form
+`BL 1`, the head tag `0x80000000 | tag`, three empty words) and the set
+record (version word, the head tag, four empty words), both followed by
+a constant body that carries two 56-bit date/author slots (created,
+then modified — the recorded form's values agree, and so does ours) and
+the class's handle and text streams: the wrapper soft-owns the set
+record and keeps one null soft pointer; the set record opens with one
+null soft pointer (the criteria records the application's own files
+hard-pointer after it are not written — no writer of this crate
+produces criteria records). The texts carry the set's name, the author
+strings empty; the records are owned up the root tree node (§1: the
+application completes a partial tree).
+
+The recorded form is bit-identical between the application's save of
+the #812 adopt artifact and the application-native control except the
+head tags and the two 56-bit slots. The slots are the date/author
+carrier: the application writes its save-session time there on save and
+reads the stored value verbatim on reopen. This writer puts the time of
+writing in the slots — milliseconds since the Unix epoch, big-endian —
+not the recorded form's constant (that one session's save time is
+personal data, kept out of the written files per the 2026-12-02
+review), and leaves the author strings empty. A drawing without the
+record is not inert — the application fabricates its standard criteria
+sets on open (the `custom_list_grading_groups` recording of
+2026-11-29), dates them with the NEW session's open time, and stores
+that fabricated date on save (the 2026-12-01 property sweep's named
+writer gap, decided by its reopen micro-leg on the #812 adopt
+artifact). The named-group flow (§3o) does not write the records: they
+sit behind `add_grading_criteria_set` alone (the caller's opt-in, e.g.
+with `Standard Set`, the name the application fabricates) until the
+application-side reopen leg confirms; the constant body is emitted as
+the recorded form's protocol values (the create-form precedent of
+§3o's tails), not copied from a drawing at run time.
+
 ## 4. Reference check
 
 For every written drawing the check opens it in its own reference instance
@@ -4578,6 +4914,7 @@ taken from the records and checked bit for bit against them.
 | assemblies and package subassemblies | partly (corridor's group block) | yes (a new drawing gets the default assembly, code set, link and shape styles, §2c) | yes (§3i, §2c) | not needed | — |
 | corridors: baselines along alignments, regions, frequencies, placement flags, added stations, targets (unbuilt) | yes (fields of built ones; names and references of unbuilt ones) | yes, with assemblies of the drawing (a new drawing gets the default corridor style, §2c) | yes (§3i, §2c) | the corridor is written out of date and built by the application's rebuild | see §3i-a |
 | sample line groups and sample lines through two or more vertices | yes | yes, with the drawing's sample line label style (§3j) | yes (§3j) | not needed | lines with all vertices on one side |
+| the general segment label attached to a feature line (the capture's attached form) | yes (the six-state capture's form; the corpus's 961-bit figure/grading bodies stay unmapped) | yes, from the target's geometry and the drawing's carried scaffold and anchors (§3s) | pending-host (the adopt bridge leg; the bit pins are the proof of form meanwhile) | not needed | the dragged-off/reversed inserted runs; survey-figure targets (the figure segment enumeration is unmapped) |
 | sections of a TIN surface (unsampled) | yes (geometry once sampled) | yes (§3j) | yes (§3j) | the application samples the source | corridor sources, lines added after sampling |
 | section views of a line (default style, unsampled section) | yes (frame) | yes, with the drawing's section view style or the default one (§3j, §2c) | yes (§3j, §2c) | not needed | sampled sections, several sections |
 | intersections of two crossing roads and tee junctions, siteless or on a site, with their offset alignments, locking and intersection actions, location label, curb returns and curb return profiles | yes (stations, angles) | yes, with the drawing's intersection style or the default one (§3k, §2c) | yes (§3k, §2c) | not needed | corridor regions |
@@ -4587,6 +4924,7 @@ taken from the records and checked bit for bit against them.
 | gradings: the minimal entity (the pool-head form) | yes (the skeleton fields, §3p) | yes (the null-reference pool-head form, `add_grading_pool_head`, §3p) | yes (§3p: the 3/3 adopt leg and the 2026-11-30 pool leg, 4/4 managed with the heads kept bit-identical through the adopt-save; the emitted class stream bit-exact against the recorded adopted emission) | not needed (the application rebuilds the record's solution state on adopt) | the solution-state tail (app-owned, rewritten on adopt); non-null references (§3p) |
 | mass haul lines (the create path) | partly (mass haul line and view frame) | yes (§3q) | yes (§3q: managed MassHaulLine, name and style read back, audit 0, save accepted; the app save rewrites only the unnamed head word) | not needed | the view (`AECC_MASS_HAUL_VIEW`) and the update path's full 166-vertex display construction; of its derived doubles, 10/16 ship bit-exactly as named derivations (§3q': zero crossings under the 2⁻⁴⁰ rule, min-line crossings, ±BD shifts) and the curve-vs-shift family (2 stations + 2 ordinates + their +300 shifts) is the isolated, unrecoverable residue; the line style record |
 | survey figures of the straight 2D database form | yes (name, site, traverse, elevations; §3r) | yes (§3r) | the class stream is bit-exact against the capture's records behind the carried context (§3r); the application-side adopt attempt is recorded in the PR (pending host: the application crashed twice around the attempt — the file's open, audit and census-read all answered before the second crash) | not needed | curved and 3D database-route figures (the bulge and the z values are not projected into the record); open figures (unproven head flags); a drawing without its own survey figure (the database context is not inventable) |
+| stormwater controls: pond (constructible, §3s), underground storage and channel (recorded tails emitted, §3s) | yes (§3s) | yes (§3s; each family with its recorded body tail — pond/storage the 174-bit form, channel the 150-bit form — the context and style writers as staged additions) | the pond constructs host-side as a managed `AECC_POND` row (audit clean) and survives the application's managed SaveAs + reopen at every staged composition — the V7a/V7b/V7c legs (§3s, artifacts `2026-12-01T02-6x_pondv7`); the earlier record-only variants V0–V6 constructed nothing and were dropped by the app save (artifacts `2026-12-01T00-2x_swadopt`); the storage/channel adopt legs are pending host-side (the tails are recorded constants, not proven gates) | not needed | the app's regenerated graphic metafile on its own save (a decode-side gap, not a writer gap); the storage/channel construct legs; payload-correctness of the four default-pond records beyond the default construct; the per-instance key pair (app-private) |
 
 ### 6b. Options per kind
 

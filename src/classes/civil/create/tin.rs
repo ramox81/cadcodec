@@ -35,9 +35,12 @@ fn in_circle(a: Vector3, b: Vector3, c: Vector3, p: Vector3) -> bool {
 
 /// Delaunay triangulation of `points` (distinct in plan) inside a rectangle
 /// of four corners `CORNER_MARGIN` outside the extents of `extent`, which
-/// holds `points` (Bowyer-Watson).
-// ponytail: quadratic insertion (every triangle is tested per point); a
-// spatial index when surfaces of many thousand points are written.
+/// holds `points` (Bowyer-Watson). Each point is found by walking across
+/// the triangles from the last one made, and its cavity grows from there
+/// across the edges (the triangles whose circle holds a point of a
+/// Delaunay triangulation are connected), so a cloud of many points builds
+/// in near-linear time; the cavity is taken in index order, so the result
+/// is the one every triangle tested per point gives.
 pub(super) fn triangulate_in(extent: &[Vector3], points: &[Vector3]) -> Triangulation {
     let (mut lo, mut hi) = (extent[0], extent[0]);
     for p in extent {
@@ -52,13 +55,51 @@ pub(super) fn triangulate_in(extent: &[Vector3], points: &[Vector3]) -> Triangul
     };
     let mut vertices = vec![corner(lo.x - m, lo.y - m), corner(hi.x + m, lo.y - m), corner(hi.x + m, hi.y + m), corner(lo.x - m, hi.y + m)];
     let mut triangles: Vec<[usize; 3]> = vec![[0, 1, 2], [0, 2, 3]];
+    // The triangle on the left of each directed edge.
+    let mut by_edge: std::collections::HashMap<(usize, usize), usize> = std::collections::HashMap::new();
+    let link = |by_edge: &mut std::collections::HashMap<(usize, usize), usize>, t: usize, [a, b, c]: [usize; 3]| {
+        for e in [(a, b), (b, c), (c, a)] {
+            by_edge.insert(e, t);
+        }
+    };
+    link(&mut by_edge, 0, triangles[0]);
+    link(&mut by_edge, 1, triangles[1]);
+    let mut last = 0;
     for p in points {
         let i = vertices.len();
         vertices.push(*p);
-        let bad: Vec<usize> = (0..triangles.len()).filter(|t| {
-            let [a, b, c] = triangles[*t];
+        // Walk towards `p`: leave by an edge `p` lies outside of.
+        let mut t = last.min(triangles.len().saturating_sub(1));
+        for _ in 0..triangles.len() {
+            let tri = triangles[t];
+            let out = (0..3).map(|k| (tri[k], tri[(k + 1) % 3])).find(|&(a, b)| orient(vertices[a], vertices[b], *p) < 0.0);
+            match out.and_then(|(a, b)| by_edge.get(&(b, a))) {
+                Some(&n) => t = n,
+                None => break,
+            }
+        }
+        let circle = |t: usize, tri: &[[usize; 3]]| {
+            let [a, b, c] = tri[t];
             in_circle(vertices[a], vertices[b], vertices[c], *p)
-        }).collect();
+        };
+        let mut bad: Vec<usize> = Vec::new();
+        if circle(t, &triangles) {
+            let mut seen = std::collections::HashSet::from([t]);
+            bad.push(t);
+            let mut k = 0;
+            while k < bad.len() {
+                let [a, b, c] = triangles[bad[k]];
+                k += 1;
+                for (x, y) in [(a, b), (b, c), (c, a)] {
+                    if let Some(&n) = by_edge.get(&(y, x)) {
+                        if seen.insert(n) && circle(n, &triangles) {
+                            bad.push(n);
+                        }
+                    }
+                }
+            }
+            bad.sort_unstable();
+        }
         // The cavity's boundary: edges of exactly one bad triangle.
         let mut edges: Vec<(usize, usize)> = Vec::new();
         for t in &bad {
@@ -71,12 +112,91 @@ pub(super) fn triangulate_in(extent: &[Vector3], points: &[Vector3]) -> Triangul
                 }
             }
         }
-        for t in bad.iter().rev() {
-            triangles.swap_remove(*t);
+        for &t in bad.iter().rev() {
+            let [a, b, c] = triangles[t];
+            for e in [(a, b), (b, c), (c, a)] {
+                by_edge.remove(&e);
+            }
+            triangles.swap_remove(t);
+            // The last triangle moved into the freed place.
+            if t < triangles.len() {
+                link(&mut by_edge, t, triangles[t]);
+            }
         }
-        triangles.extend(edges.into_iter().map(|(a, b)| [a, b, i]));
+        for (a, b) in edges {
+            let tri = [a, b, i];
+            link(&mut by_edge, triangles.len(), tri);
+            triangles.push(tri);
+        }
+        last = triangles.len().saturating_sub(1);
     }
     Triangulation { vertices, triangles }
+}
+
+/// Twice the signed area of `a, b, c` in plan (positive counter-clockwise).
+fn orient(a: Vector3, b: Vector3, c: Vector3) -> f64 {
+    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+}
+
+/// Makes `a`–`b` an edge of the triangulation by flipping the edges that
+/// cross it (Sloan's edge insertion). The segment must not run through
+/// another vertex; such a segment is left as it is.
+pub(super) fn constrain(tin: &mut Triangulation, a: usize, b: usize) {
+    let v = |i: usize, tin: &Triangulation| tin.vertices[i];
+    let crosses = |p: usize, q: usize, tin: &Triangulation| {
+        if p == a || p == b || q == a || q == b {
+            return false;
+        }
+        let (pa, pb, pp, pq) = (v(a, tin), v(b, tin), v(p, tin), v(q, tin));
+        orient(pa, pb, pp) * orient(pa, pb, pq) < 0.0 && orient(pp, pq, pa) * orient(pp, pq, pb) < 0.0
+    };
+    let (lo_x, hi_x) = (v(a, tin).x.min(v(b, tin).x), v(a, tin).x.max(v(b, tin).x));
+    let (lo_y, hi_y) = (v(a, tin).y.min(v(b, tin).y), v(a, tin).y.max(v(b, tin).y));
+    let mut queue: std::collections::VecDeque<(usize, usize)> = std::collections::VecDeque::new();
+    for t in &tin.triangles {
+        if t.contains(&a) && t.contains(&b) {
+            return;
+        }
+        for k in 0..3 {
+            let (p, q) = (t[k], t[(k + 1) % 3]);
+            // Each edge once: the direction with the smaller index first.
+            if p < q {
+                let (pp, pq) = (v(p, tin), v(q, tin));
+                if pp.x.max(pq.x) < lo_x || pp.x.min(pq.x) > hi_x || pp.y.max(pq.y) < lo_y || pp.y.min(pq.y) > hi_y {
+                    continue;
+                }
+                if crosses(p, q, tin) {
+                    queue.push_back((p, q));
+                }
+            }
+        }
+    }
+    let mut budget = queue.len() * queue.len() + 16;
+    while let Some((p, q)) = queue.pop_front() {
+        if budget == 0 {
+            return;
+        }
+        budget -= 1;
+        // The two triangles on the edge: `p, q, r` and `q, p, s`.
+        let find = |x: usize, y: usize, tin: &Triangulation| {
+            tin.triangles.iter().position(|t| (0..3).any(|k| t[k] == x && t[(k + 1) % 3] == y))
+        };
+        let (p, q) = if find(p, q, tin).is_some() { (p, q) } else { (q, p) };
+        let (Some(i), Some(j)) = (find(p, q, tin), find(q, p, tin)) else { continue };
+        let r = tin.triangles[i].iter().copied().find(|x| *x != p && *x != q).unwrap();
+        let s = tin.triangles[j].iter().copied().find(|x| *x != p && *x != q).unwrap();
+        // Convex quad p, s, q, r: the diagonal r–s crosses p–q.
+        let (vp, vq, vr, vs) = (v(p, tin), v(q, tin), v(r, tin), v(s, tin));
+        if orient(vr, vs, vp) * orient(vr, vs, vq) >= 0.0 || orient(vp, vq, vr) * orient(vp, vq, vs) >= 0.0 {
+            queue.push_back((p, q));
+            continue;
+        }
+        tin.triangles[i] = [p, s, r];
+        tin.triangles[j] = [s, q, r];
+        if crosses(r, s, tin) {
+            queue.push_back((r, s));
+        }
+    }
 }
 
 impl Triangulation {
@@ -138,6 +258,21 @@ pub fn command_surface_style(doc: &CadDocument, command: &str) -> Option<Handle>
     }
 }
 
+/// The object layer the drawing's settings give a class of objects
+/// (`AeccDbSurfaceTin`, `AeccDbSurfaceGrid`, ...): the first layer name of
+/// the class node (`AECC_CLASS_NODE`, texts: the class, the layer between
+/// empty texts, the label layer, the class again). `None` when the
+/// drawing has no node for the class.
+pub fn object_layer(doc: &CadDocument, class: &str) -> Option<String> {
+    doc.objects.values().find_map(|o| match o {
+        crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_CLASS_NODE" => {
+            let texts = a.decode().strings;
+            (texts.first().map(String::as_str) == Some(class)).then(|| texts.into_iter().skip(1).find(|t| !t.is_empty() && t != class))?
+        }
+        _ => None,
+    })
+}
+
 /// What a new surface shows besides its geometry.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SurfaceProperties {
@@ -177,7 +312,7 @@ fn new_guid(seed: u64) -> [u8; 16] {
 /// with contours else 0x80), 2 bits (00 with contours), BL 0, BS 0x800C
 /// and B holding the breakline count + 1, the definitions, BL 0 (four-byte
 /// form), BL options, 2 bits.
-fn write_definitions(w: &mut DwgMergedWriter, definitions: &[TinDefinition], auto_rebuild: bool, seed: u64) {
+pub(super) fn write_definitions(w: &mut DwgMergedWriter, definitions: &[TinDefinition], auto_rebuild: bool, seed: u64) {
     let n = definitions.len() as u32;
     let contours = definitions.iter().any(|d| matches!(d.operation, TinOperation::Contours(_)));
     let boundary = definitions.iter().any(|d| matches!(d.operation, TinOperation::Boundary { .. }));
@@ -241,6 +376,9 @@ fn write_operation(w: &mut DwgMergedWriter, operation: &TinOperation, guid: [u8;
         TinOperation::MinimizeFlatAreas { .. } => 25,
         TinOperation::GradingGroup => 29,
         TinOperation::Simplify { .. } => 43,
+        TinOperation::TinVolume { .. } => 6,
+        TinOperation::GridVolume { .. } => 3,
+        TinOperation::DemFile { .. } => 7,
     };
     let k = lines.map_or(0, |l| l.objects as i32 + l.polylines.len() as i32);
     let from_objects = lines.is_some_and(|l| l.objects > 0);
@@ -337,6 +475,24 @@ fn write_operation(w: &mut DwgMergedWriter, operation: &TinOperation, guid: [u8;
             w.write_bit_double(*elevation_change);
             w.write_bit_long(*region);
             w.write_bit_long(*removed);
+        }
+        TinOperation::TinVolume { cut_factor, fill_factor } => {
+            w.write_bit_double(*cut_factor);
+            w.write_bit_double(*fill_factor);
+        }
+        TinOperation::GridVolume { cut_factor, fill_factor, spacing, stored, orientation } => {
+            for v in [*cut_factor, *fill_factor, spacing.x, spacing.y, stored[0], stored[1], *orientation] {
+                w.write_bit_double(v);
+            }
+        }
+        TinOperation::DemFile { file_time, stored, options } => {
+            w.write_bit_long((file_time >> 32) as i32);
+            w.write_bit_long(*file_time as i32);
+            if let Some(v) = stored {
+                w.write_raw_long(*v as i32);
+                w.write_raw_long((v >> 32) as i32);
+            }
+            bits(w, &format!("{:03b}", options & 7));
         }
         TinOperation::PointGroup | TinOperation::PasteSurface | TinOperation::GradingGroup | TinOperation::Breaklines(..) => {}
     }
@@ -646,7 +802,7 @@ pub fn add_tin_surface_copy(doc: &mut CadDocument, props: &SurfaceProperties, so
 }
 
 /// The new surface's entity data (handle, owner, layer) and its style.
-fn surface_common(doc: &mut CadDocument, props: &SurfaceProperties) -> Result<(EntityCommon, u64), DxfError> {
+pub(super) fn surface_common(doc: &mut CadDocument, props: &SurfaceProperties) -> Result<(EntityCommon, u64), DxfError> {
     let layer = props.layer.as_deref().unwrap_or("0");
     let layer_handle = doc.layers.get(layer).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?;
     if default_style(doc).is_none() {

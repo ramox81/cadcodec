@@ -58,12 +58,16 @@ const CLASSES: &[Class] = &[
     Class { dxf: "AECC_PARCEL_STYLE", cpp: "AeccDbParcelStyle", module: "AeccLand130", proxy_flags: 0x81, entity: false },
     Class { dxf: "AECC_FEATURELINE_STYLE", cpp: "AeccDbFeatureLineStyle", module: "AeccLand130", proxy_flags: 0x81, entity: false },
     Class { dxf: "AECC_FEATURE_LINE", cpp: "AeccDbFeatureLine", module: "AeccLand130", proxy_flags: 0x37d, entity: true },
+    Class { dxf: "AECC_GENERAL_SEGMENT_LABEL", cpp: "AeccDbGeneralLabel", module: "AeccLand130|Product Desc: Autodesk Civil 3D |Company: Autodesk,Inc. |WEB Address: www.autodesk.com", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_PARCEL", cpp: "AeccDbFace", module: "AeccLand130", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_SVFIGURE_STYLE", cpp: "AeccDbSvFigureStyle", module: "AeccSurvey130", proxy_flags: 0x81, entity: false },
     Class { dxf: "AECC_SVFIGURE", cpp: "AeccDbSvFigure", module: "AeccSurvey130", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_PARCEL_SEGMENT", cpp: "AeccDbLotLine", module: "AeccLand130", proxy_flags: 0x37d, entity: true },
+    Class { dxf: "AECC_PARCEL_SEGMENT_TABLE", cpp: "AeccDbParcelSegmentTable", module: "AeccLand130", proxy_flags: 0x37d, entity: true },
+    Class { dxf: "AECC_PARCEL_SEGMENT_LABEL", cpp: "AeccDbParcelSegmentLabel", module: "AeccLand130", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_SURFACE_STYLE", cpp: "AeccDbSurfaceStyle", module: "AeccLand130", proxy_flags: 0x81, entity: false },
     Class { dxf: "AECC_TIN_SURFACE", cpp: "AeccDbSurfaceTin", module: "AeccLand130", proxy_flags: 0x37d, entity: true },
+    Class { dxf: "AECC_GRID_SURFACE", cpp: "AeccDbSurfaceGrid", module: "AeccLand130", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_ALIGNMENT", cpp: "AeccDbAlignment", module: "AeccLand130", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_NETWORK", cpp: "AeccDbNetwork", module: "AeccNetwork130", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_STRUCTURE", cpp: "AeccDbStructure", module: "AeccNetwork130", proxy_flags: 0x37d, entity: true },
@@ -168,6 +172,7 @@ const CLASSES: &[Class] = &[
     Class { dxf: "AECC_UNDERGROUNDSTORAGE", cpp: "AeccDbUndergroundStorage", module: "AeccStormWaterControl130|Product Desc: Autodesk Civil 3D |Company: Autodesk,Inc. |WEB Address: www.autodesk.com", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_CHANNEL", cpp: "AeccDbChannel", module: "AeccDrainageChannel130|Product Desc: Autodesk Civil 3D |Company: Autodesk,Inc. |WEB Address: www.autodesk.com", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_GRADING_GROUP", cpp: "AeccDbGradingGroup", module: "AeccLand130", proxy_flags: 0x81, entity: false },
+    Class { dxf: "AECC_GRADING_CRITERIA_SET", cpp: "AeccDbGradingCriteriaSet", module: "AeccLand130|Product Desc: Autodesk Civil 3D |Company: Autodesk,Inc. |WEB Address: www.autodesk.com", proxy_flags: 0x81, entity: false },
     Class { dxf: "AECC_GRADING", cpp: "AeccDbGrading", module: "AeccLand130|Product Desc: Autodesk Civil 3D |Company: Autodesk,Inc. |WEB Address: www.autodesk.com", proxy_flags: 0x37d, entity: true },
     // The stormwater model context's classes, recorded from the application's
     // own class table (see the context readers in `stormwater.rs`).
@@ -175,6 +180,11 @@ const CLASSES: &[Class] = &[
     Class { dxf: "AECC_ENTITY_COMPONENT_VERSIONS", cpp: "AeccDbEntityComponentVersions", module: "AECCDRAINAGEDESIGNBASE130|Product Desc: Autodesk Civil 3D |Company: Autodesk,Inc. |WEB Address: www.autodesk.com", proxy_flags: 0x400, entity: false },
     Class { dxf: "AECC_SCHEMA_BASED_OBJECT", cpp: "AeccDbSchemaBasedObject", module: "AECCDRAINAGEDESIGNBASE130|Product Desc: Autodesk Civil 3D |Company: Autodesk,Inc. |WEB Address: www.autodesk.com", proxy_flags: 0x400, entity: false },
     Class { dxf: "AECC_DRAINAGE_CONNECTOR", cpp: "AeccDbDrainageConnector", module: "AeccvBase130|Product Desc: Autodesk Civil 3D |Company: Autodesk,Inc. |WEB Address: www.autodesk.com", proxy_flags: 0x400, entity: false },
+    // The pond style family, recorded from the application's own class
+    // table (the style's maintenance version is 26 as well — see
+    // `class_maintenance`).
+    Class { dxf: "AECC_POND_STYLE", cpp: "AeccDbPondStyle", module: "AeccStormWaterControl130|Product Desc: Autodesk Civil 3D |Company: Autodesk,Inc. |WEB Address: www.autodesk.com", proxy_flags: 0x400, entity: false },
+    Class { dxf: "AECC_DISP_REP_POND", cpp: "AeccDbDispRepPond", module: "AeccStormWaterControl130|Product Desc: Autodesk Civil 3D |Company: Autodesk,Inc. |WEB Address: www.autodesk.com", proxy_flags: 0x0, entity: false },
 ];
 
 /// The class entry's DWG schema version: the stormwater control classes
@@ -191,10 +201,23 @@ fn class_dwg_version(dxf: &str) -> i32 {
             | "AECC_ENTITY_COMPONENT_VERSIONS"
             | "AECC_SCHEMA_BASED_OBJECT"
             | "AECC_DRAINAGE_CONNECTOR"
+            | "AECC_POND_STYLE"
+            | "AECC_DISP_REP_POND"
     ) {
         26
     } else {
         25
+    }
+}
+
+/// The class entry's DWG maintenance release: the pond style family is
+/// recorded with 26 (like its schema version), every other written class
+/// with 0.
+fn class_maintenance(dxf: &str) -> i32 {
+    if matches!(dxf, "AECC_POND_STYLE" | "AECC_DISP_REP_POND") {
+        26
+    } else {
+        0
     }
 }
 
@@ -212,6 +235,7 @@ pub(super) fn register(doc: &mut CadDocument, dxf: &str) -> Result<i16, DxfError
     entry.application_name = class.module.into();
     entry.proxy_flags = ProxyFlags(class.proxy_flags);
     entry.dwg_version = class_dwg_version(dxf);
+    entry.maintenance_version = class_maintenance(dxf);
     doc.classes.add_or_update(entry);
     doc.classes.get_by_name(dxf).map(|c| c.class_number).ok_or_else(|| invalid("civil class was not registered"))
 }

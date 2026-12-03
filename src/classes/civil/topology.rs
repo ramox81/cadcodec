@@ -23,6 +23,7 @@
 //! the nodes' z; alignments keep z 0.
 
 use super::bits::Bits;
+use crate::entities::acis::{SabReader, SatDocument};
 use crate::types::{Vector2, Vector3};
 
 /// Points of the segment from `a` to `b` with `bulge` (`tan(sweep / 4)`,
@@ -202,43 +203,57 @@ fn node_list(data: &[u8], pos: usize, end: usize) -> Option<(Vec<(i32, Vector2, 
 
 /// The edge area at `pos`: its two head words, then the slots.
 ///
-/// The head words come in two recorded forms (the 2026-11-28 corridor-site
-/// live-capture pair, Corridor-2a before/after a feature line joined its
-/// site — md5 2946fc0e… / 75df0030…):
+/// The head words come in three recorded forms, named by the words'
+/// relation (the #732 count-form family, one relation each — so every
+/// head admits exactly one form and no second parse is ever tried):
 ///
 /// - the standard `(next free edge id, slots)` of the parcel-site and
 ///   grading corpora, where every observed record keeps slots < next free
 ///   (the empty form `(1, 0)` included), and an edge's id must fall below
 ///   the next free id;
-/// - the corridor-target site containers' count-form `(count, count)`:
-///   both words are the occupied slot count and count up together on a
-///   member add (`BL 1, BL 1` with one edge of id 3; `BL 2, BL 2` with
-///   edge ids 1 and 3 after a second feature line joined) — word1 is no
-///   id bound there (the recorded ids exceed it), so the id check for the
-///   form is a positive-id sanity bound only.
+/// - the corridor-target site containers' count-form `(count, count)`
+///   (the 2026-11-28 corridor-site live-capture pair, Corridor-2a
+///   before/after a feature line joined its site — md5 2946fc0e… /
+///   75df0030…): both words are the occupied slot count and count up
+///   together on a member add (`BL 1, BL 1` with one edge of id 3;
+///   `BL 2, BL 2` with edge ids 1 and 3 after a second feature line
+///   joined) — word1 is no id bound there (the recorded ids exceed it),
+///   so the id check for the form is a positive-id sanity bound only;
+/// - the corridor-target containers' slots-above form `(1, slots)`: the
+///   second word above the first (the container-unknowns inventory's
+///   2026-12-01 corpus census: 39 records over 23 tutorial drawings —
+///   Assembly-2a/b/c, Corridor-2a..5c, Earthworks-1/2, Mass Haul-1/2,
+///   Part Builder-3a/b, Plan Production-Section Sheets, Sections-* —
+///   `(BL 1, BL 3)` on 37 and `(BL 1, BL 2)` on 2, every slot occupied,
+///   edge ids 1–7 above the head word, the bodies walking clean under the
+///   standard slot grammar into the shared closing section). Word1 is no
+///   id bound here either (the recorded ids exceed it), so the id check
+///   is the same positive-id sanity bound; and as on the count-form the
+///   second word counts the occupied slots — every recorded container
+///   fills each slot it lists — so a free-slot `2` would contradict the
+///   head and refuses.
 ///
 /// Which form a record carries is deterministic from its own bytes, and
-/// the forms falsify each other: the two words' equality admits the
-/// count-form and is exactly what the standard form's own rule (slots
-/// < next free) refuses — a count-form head read as standard hits
-/// slots >= next free, and a standard head read as count-form fails the
-/// equality (every standard record of the census — 274 x (2, 1),
-/// (4, 1), (8, 7), (13, 12), (34, 33), (103, 102), (170, 78/80/82),
-/// (260, 157), (90, 1), (25, 13), (4, 3), (3, 2), (12, 4), (34, 21),
-/// (37, 27), (38, 1), (40, 2), (57, 52), (259, 231) — keeps its second
-/// word below its first). No record satisfies both rules, so the branch
-/// is total and no second parse is ever tried. The count-form's slots are
-/// all occupied (count == slots), so a free-slot `2` would contradict the
-/// head and refuses; the slots themselves decode by the shared grammar.
+/// the forms falsify each other: the words' relation (<, =, >) names
+/// exactly one form — a count-form or slots-above head read as standard
+/// hits slots at or above next free, and a standard head fails both
+/// other forms' relations (every standard record of the census —
+/// 274 x (2, 1), (4, 1), (8, 7), (13, 12), (34, 33), (103, 102),
+/// (170, 78/80/82), (260, 157), (90, 1), (25, 13), (4, 3), (3, 2),
+/// (12, 4), (34, 21), (37, 27), (38, 1), (40, 2), (57, 52), (259, 231) —
+/// keeps its second word below its first). No record
+/// satisfies two rules, so the branch is total and no second parse is
+/// ever tried; the slots themselves decode by the shared grammar.
 #[allow(clippy::type_complexity)]
 fn edges(data: &[u8], pos: usize, end: usize, nodes: &[(i32, Vector2, f64)]) -> Option<(Vec<Vec<TopologyVertex>>, Vec<i32>, Vec<i32>, usize)> {
     let mut bits = Bits::new(data, pos, end);
     let first = bits.bit_long()?;
     let slots = bits.bit_long()?;
-    // The count-form's words are equal; the standard form's second word
-    // sits below its first; a second word above the first fits neither.
+    // The words' relation names the form: standard below, count-form
+    // equal, the corridor-target slots-above form above.
     let count_form = slots == first;
-    if !(0..=10_000).contains(&slots) || (!count_form && slots >= first) {
+    let slots_above = slots > first;
+    if !(0..=10_000).contains(&slots) {
         return None;
     }
     let mut out = Vec::new();
@@ -247,17 +262,22 @@ fn edges(data: &[u8], pos: usize, end: usize, nodes: &[(i32, Vector2, f64)]) -> 
     for _ in 0..slots {
         // A member that left keeps its slot as a lone 2.
         match bits.bit_long()? {
-            2 if count_form => return None,
+            2 if count_form || slots_above => return None,
             2 => continue,
             0 => {}
             _ => return None,
         }
         // The slot's edge ID: its slot number in a container Civil 3D wrote
         // in one go, any free ID once members moved between containers —
-        // and, on the count-form records, free of the head word (id 3
-        // under a head of 1): a positive-id sanity bound only.
+        // and, on the corridor-target forms (count and slots-above), free
+        // of the head word (recorded ids 3 under a head of 1, 5–7 under a
+        // head of 1): a positive-id sanity bound only.
         let id = bits.bit_long()?;
-        let valid_id = if count_form { (1..=1_000_000).contains(&id) } else { (1..first).contains(&id) };
+        let valid_id = if count_form || slots_above {
+            (1..=1_000_000).contains(&id)
+        } else {
+            (1..first).contains(&id)
+        };
         valid_id.then_some(())?;
         let (run, edge_flags) = edge_body(&mut bits, nodes)?;
         out.push(run);
@@ -434,6 +454,15 @@ fn elements(data: &[u8], pos: usize, end: usize) -> Option<usize> {
 // read past unnamed; name them from a drawing that varies one grading
 // property at a time.
 fn element(data: &[u8], pos: usize, end: usize) -> Option<usize> {
+    element_inner(data, pos, end).map(|(next, _)| next)
+}
+
+/// [`element`] with the element's modeler body's span: the position after
+/// the element and, when the element is a face with a modeler stream, the
+/// body's start bit and its byte length (the stream the SAB reader
+/// consumed, through its end marker).
+#[allow(clippy::type_complexity)]
+fn element_inner(data: &[u8], pos: usize, end: usize) -> Option<(usize, Option<(usize, usize)>)> {
     let mut bits = Bits::new(data, pos, end);
     let id = bits.bit_long()?;
     let kind = bits.bit_long()?;
@@ -444,7 +473,7 @@ fn element(data: &[u8], pos: usize, end: usize) -> Option<usize> {
         bits.bit_long()?;
     }
     match kind {
-        2 => return Some(bits.pos),
+        2 => return Some((bits.pos, None)),
         1 => {}
         _ => return None,
     }
@@ -453,6 +482,7 @@ fn element(data: &[u8], pos: usize, end: usize) -> Option<usize> {
         let mut copy = Bits::new(data, bits.pos, end);
         (0..copy.remaining() / 8).map(|_| copy.raw_short_byte()).collect::<Option<_>>()?
     };
+    let body_at = bits.pos;
     let (_, used) = crate::entities::acis::SabReader::read_with_consumed(&body).ok()?;
     bits.skip(used.checked_mul(8)?)?;
     for want in [3, 0, 0, 1, 0] {
@@ -467,7 +497,79 @@ fn element(data: &[u8], pos: usize, end: usize) -> Option<usize> {
     }
     bits.bit_double()?;
     bits.bit_double()?;
-    Some(bits.pos)
+    Some((bits.pos, Some((body_at, used))))
+}
+
+/// The modeler streams of a container's face elements, as raw bytes: one
+/// per element that carries a modeler stream, in element order, each
+/// through its end marker's tagged word (the constant the typed codec
+/// verifies; the element's frame words read from those same bits, so the
+/// walk's own skip count is unaffected, see [`element_inner`]). The bytes
+/// the documents in [`element_solids`] are parsed from — the typed
+/// `ASM BinaryFile4` codec's round-trip proof reads these (see
+/// `tests/asm_sab_emit.rs`, the env-gated corpus comparison).
+pub(super) fn element_solid_streams(
+    data: &[u8],
+    start: usize,
+    end: usize,
+) -> Option<Vec<Vec<u8>>> {
+    let table = elevation_keys(data, start, end)?;
+    let mut bits = Bits::new(data, table.after, end);
+    bits.bit_long()?;
+    let n = usize::try_from(bits.bit_long()?).ok().filter(|n| n * 2 <= bits.remaining())?;
+    let mut streams = Vec::new();
+    for _ in 0..n {
+        let (pos, body) = element_inner(data, bits.pos, end)?;
+        bits = Bits::new(data, pos, end);
+        let Some((at, len)) = body else { continue };
+        let mut stream = Bits::new(data, at, end);
+        let mut bytes: Vec<u8> =
+            (0..len).map(|_| stream.raw_short_byte()).collect::<Option<_>>()?;
+        // The end marker's tagged word, past the classic reader's measure.
+        let mut tail = Bits::new(data, at + len * 8, end);
+        if let Some(tag) = tail.raw_short_byte() {
+            if tag == crate::entities::acis::sab::ASM4_END_TAG {
+                bytes.push(tag);
+                for _ in 0..4 {
+                    bytes.push(tail.raw_short_byte()?);
+                }
+            }
+        }
+        streams.push(bytes);
+    }
+    Some(streams)
+}
+
+/// The modeler bodies of a container's elements: one parsed SAB document
+/// per face element that carries a modeler stream, in element order. The
+/// streams are `ASM BinaryFile4` — Autodesk ShapeManager's SAB (Standard
+/// ACIS Binary) payload, the publicly documented tag grammar (tag bytes
+/// 0x02 char through 0x17 int64, 0x0d/0x0e identifier lineage,
+/// 0x0f/0x10 subtype open/close, 0x11 record terminator) — and the
+/// crate's regular [`SabReader`] parses them; this walk only finds where
+/// they sit. A graded site's elements carry the gradings' solution
+/// solids, one ACIS body per stream: on the six tutorial graded sites
+/// the 22 streams parse to the last record, every reference resolves
+/// (37,892 across the set, none dangling), each body reaches every
+/// record of its stream, and the points are the solutions' world-space
+/// drawing coordinates (see
+/// `tests/civil_grading_sab_streams.rs`). Elements without a stream (the
+/// groups) contribute nothing.
+///
+/// The frame around each stream is the graded container's own (see
+/// [`element`]): a stream is read only where an element's frame says one
+/// sits, never scanned for, and a stream that does not parse to its end
+/// marker refuses the whole walk.
+///
+/// What this is not: a B-rep model. The documents carry the raw record
+/// chain — entity types, topology pointers, geometry values — for
+/// consumers to interpret; naming the solids' semantics (the criteria
+/// they solve, the surfaces' engineering meaning) is a follow-up.
+pub(super) fn element_solids(data: &[u8], start: usize, end: usize) -> Option<Vec<SatDocument>> {
+    element_solid_streams(data, start, end)?
+        .iter()
+        .map(|bytes| SabReader::read(bytes).ok())
+        .collect()
 }
 
 /// The elevation-point table a site container or alignment companion
@@ -577,6 +679,112 @@ fn elevation_keys(data: &[u8], start: usize, end: usize) -> Option<ElevationKeys
     Some(table)
 }
 
+/// The feature-style collection a drawing's root `AECC_FEATURE_STYLE`
+/// record lists: each child's handle and GUID text, with the header's
+/// reference words (see [`style_root`]).
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct FeatureStyleRoot {
+    /// Each child's handle, in the record's list order.
+    pub children: Vec<u64>,
+    /// Each child's GUID (32 hex digits), in the same order.
+    pub guids: Vec<String>,
+    /// The header's reference word per child: the child's key in the
+    /// collection with the vendor records' 0x80000000 flag. The values
+    /// are the application's, unnamed beyond the flag — carried so a
+    /// re-encode is bit-exact.
+    pub reference_words: Vec<i32>,
+}
+
+/// The feature-style root form of an `AECC_FEATURE_STYLE` record: the
+/// drawing's feature-line style collection — one per drawing, owned by
+/// the style tree's feature-styles node, listing the drawing's
+/// feature-line styles. The site containers share the class but not the
+/// form: their head lists no children and their body holds the site's
+/// topology, where the root's is the container's empty form. 161 corpus
+/// records (one per drawing, 117 to 3597 bytes; the 2026-12-01
+/// container-unknowns inventory's U-3, whose recorded opener
+/// `BL 240, BL 0xA2E000C8` was the 40-bit record header read a class
+/// word too early — the body opens `BS 0x04BE` like every form of the
+/// class).
+///
+/// ```text
+/// BS 0x04BE, BL 30 (the collection's own key, the style tree's
+///                 default-style id),
+/// BL n, n x BL    a reference word per child: the child's key in the
+///                 collection with the vendor records' 0x80000000 flag
+///                 (413 corpus words, every one flagged; the crate's own
+///                 style collections write the keys plain). Carried, not
+///                 interpreted: the writer ([`crate::classes::civil::
+///                 write_feature_style_root`]) writes them back as read.
+/// BL 0            the style head's second list: empty (see `style`).
+/// BL 32, 7 bits 0111010           the container head's gate and flags.
+/// BL 1, BL 0      the elevation-point table: next free key 1, no points.
+/// BL 1, BL 0      the elements: next free id 1, none.
+/// BL 0x80000001   the site graph's gate.
+/// nodes: BL 1, BL 0, BL 0        next free id 1, none (the form of a
+///                 container whose members left, [`node_list`]).
+/// edges: BL 1, BL 0              next free id 1, no slots ([`edges`]).
+/// faces: BL 2, BL 0              next free id 2, none ([`face_list`]).
+/// BL 0, 3 x { BL 1, BL 100 }, 6 x BL 1, 6 x BL 0
+///                 the closing section's empty-collection form (134
+///                 bits, identical in all 161 corpus records; the
+///                 alignment companions' variant pairs `BL 1, BL 100`
+///                 six times instead of three).
+/// ```
+///
+/// The record's text stream keeps each child's GUID (32 hex digits)
+/// after the record's own empty text, and its references the children's
+/// handles; a child style is an `AECC_FEATURE_STYLE` record owned by the
+/// root (see `ArchObject::feature_style_root`). Returns the reference
+/// words, one per child; `None` when the bytes are not the form — a
+/// site container or companion refuses here (its head lists no
+/// children, its table holds points or its graph edges).
+pub(super) fn style_root(data: &[u8], start: usize, end: usize) -> Option<Vec<i32>> {
+    let mut bits = Bits::new(data, start, end);
+    (bits.bit_short()? == 0x04BE).then_some(())?;
+    (bits.bit_long()? == 30).then_some(())?;
+    let n = usize::try_from(bits.bit_long()?).ok().filter(|n| *n <= bits.remaining() / 2)?;
+    let mut words = Vec::with_capacity(n);
+    for _ in 0..n {
+        words.push(bits.bit_long()?);
+    }
+    (bits.bit_long()? == 0).then_some(())?;
+    (bits.bit_long()? == 32).then_some(())?;
+    for flag in [0, 1, 1, 1, 0, 1, 0] {
+        (bits.bits_value(1)? == flag).then_some(())?;
+    }
+    // The empty container body: a table with no points, no elements, the
+    // gate, and no graph — the shared readers walk it, the counts pin it.
+    let table = (bits.bit_long()?, bits.bit_long()?);
+    (table == (1, 0)).then_some(())?;
+    let elements = (bits.bit_long()?, bits.bit_long()?);
+    (elements == (1, 0)).then_some(())?;
+    (bits.bit_long()? as u32 == 0x8000_0001).then_some(())?;
+    let (nodes, after, _) = node_list(data, bits.pos, end)?;
+    nodes.is_empty().then_some(())?;
+    let (edges, _, _, faces_at) = edges(data, after, end, &nodes)?;
+    edges.is_empty().then_some(())?;
+    let (faces, _, _, after) = face_list(data, faces_at, end)?;
+    faces.is_empty().then_some(())?;
+    // The closing section in the empty-collection form, then the main
+    // stream's end.
+    let mut bits = Bits::new(data, after, end);
+    (bits.bit_long()? == 0).then_some(())?;
+    for _ in 0..3 {
+        let pair = (bits.bit_long()?, bits.bit_long()?);
+        (pair == (1, 100)).then_some(())?;
+    }
+    for _ in 0..6 {
+        (bits.bit_long()? == 1).then_some(())?;
+    }
+    for _ in 0..6 {
+        (bits.bit_long()? == 0).then_some(())?;
+    }
+    (bits.pos == end).then_some(())?;
+    Some(words)
+}
+
 /// ```text
 /// BS 0x04BE, BL key (0 for a site container, 0x80000000 | n for a
 /// companion), BL 0, BL 0, [keys,] BL 32, 7 bits 0111010,
@@ -598,8 +806,10 @@ pub(super) fn topology(data: &[u8], start: usize, end: usize) -> Option<Topology
     read(bits.pos, t.next_key)
 }
 
+/// Test-only so the create modules' tests can build a root main stream
+/// with the same frame.
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// MSB-first bit writer over a byte buffer, for building the app's
@@ -1189,11 +1399,7 @@ mod tests {
     /// [`crate::classes::arch::ArchObject::topology`] (the record's raw
     /// bytes and the bit offset of its handle stream).
     fn corridor_container(hex: &str, handle_bits: i64) -> crate::classes::arch::ArchObject {
-        let mut object = crate::classes::arch::ArchObject::new("AECC_FEATURE_STYLE", crate::types::Handle::new(0x1306), crate::types::Handle::new(0x1305));
-        object.raw_dwg_data = Some(hex_bytes(hex));
-        object.raw_dwg_handle_bits = handle_bits;
-        object.raw_dwg_version = Some(crate::types::DxfVersion::AC1032);
-        object
+        feature_style_container(hex, handle_bits, 0x1306, 0x1305)
     }
 
     /// The distinct node ids an edge run references, in id order.
@@ -1202,6 +1408,17 @@ mod tests {
         nodes.sort_unstable();
         nodes.dedup();
         nodes
+    }
+
+    /// A container record's raw bytes and its handle-stream bit offset,
+    /// as the document reader hands them to
+    /// [`crate::classes::arch::ArchObject::topology`].
+    fn feature_style_container(hex: &str, handle_bits: i64, handle: u64, owner: u64) -> crate::classes::arch::ArchObject {
+        let mut object = crate::classes::arch::ArchObject::new("AECC_FEATURE_STYLE", crate::types::Handle::new(handle), crate::types::Handle::new(owner));
+        object.raw_dwg_data = Some(hex_bytes(hex));
+        object.raw_dwg_handle_bits = handle_bits;
+        object.raw_dwg_version = Some(crate::types::DxfVersion::AC1032);
+        object
     }
 
     /// The corridor pair decodes end to end through the record reader —
@@ -1314,23 +1531,26 @@ mod tests {
         w.take().0
     }
 
-    /// The two head-word forms falsify each other, from the record's own
-    /// bytes: the count-form's words are equal — exactly what the standard
-    /// form's rule (slots < next free) refuses — and the standard form's
-    /// second word sits below its first, so the equality fails; a second
-    /// word above the first fits neither form. The recorded census's
-    /// standard heads (every edges-area head of the 1405-record sweep plus
-    /// the corridor pair's neighbours: (2, 1) x 274, (4, 1), (8, 7),
-    /// (13, 12), (34, 33), (103, 102), (170, 78/80/82), (260, 157), (90, 1),
-    /// (25, 13), (4, 3), (3, 2), (12, 4), (34, 21), (37, 27), (38, 1),
-    /// (40, 2), (57, 52), (259, 231), and the empty (1, 0)) all keep
-    /// second < first; the count-form occurs only on the corridor pair
-    /// ((1, 1) and (2, 2)), so the admission is deterministic and no
-    /// second parse is ever tried.
+    /// The three head-word forms falsify each other, from the record's own
+    /// bytes: the words' relation (<, =, >) names exactly one form — the
+    /// count-form's equality is exactly what the standard form's rule
+    /// (slots < next free) refuses, and both other relations refuse a
+    /// standard head. The recorded census's standard heads (every
+    /// edges-area head of the 1405-record sweep plus the corridor pair's
+    /// neighbours: (2, 1) x 274, (4, 1), (8, 7), (13, 12), (34, 33),
+    /// (103, 102), (170, 78/80/82), (260, 157), (90, 1), (25, 13), (4, 3),
+    /// (3, 2), (12, 4), (34, 21), (37, 27), (38, 1), (40, 2), (57, 52),
+    /// (259, 231), and the empty (1, 0)) all keep second < first; the
+    /// count-form occurs on 47 records corpus-wide (heads `(1, 1)` x 45
+    /// and `(3, 3)` x 2, every slot occupied — the corridor pair's
+    /// live-captured `(1, 1)`/`(2, 2)` among them); the
+    /// slots-above form only on the corridor-target containers
+    /// ((1, 3) x 37, (1, 2) x 2), so the admission is deterministic and
+    /// no second parse is ever tried.
     #[test]
     fn the_head_word_forms_falsify_each_other() {
         // Every recorded standard head: second word below first, so the
-        // count-form's equality refuses it.
+        // other forms' relations refuse it.
         for (first, slots) in [(2, 1), (1, 0), (4, 1), (8, 7), (13, 12), (34, 33), (103, 102), (170, 78), (170, 80), (170, 82), (260, 157), (90, 1), (25, 13), (4, 3), (3, 2), (12, 4), (34, 21), (37, 27), (38, 1), (40, 2), (57, 52), (259, 231)] {
             assert!(slots < first, "({first}, {slots})");
         }
@@ -1339,6 +1559,12 @@ mod tests {
         for (first, slots) in [(1, 1), (2, 2)] {
             assert_eq!(first, slots);
             assert!(slots >= first);
+        }
+        // The slots-above heads (the corridor-target containers): the
+        // second word above the first — which the standard rule refuses
+        // and the equality misses.
+        for (first, slots) in [(1, 2), (1, 3)] {
+            assert!(slots > first);
         }
         // The embedded corridor records carry exactly those words at
         // their edges areas.
@@ -1359,19 +1585,156 @@ mod tests {
             assert_eq!((a, b), words, "the recorded head words");
         }
         // The synthetic forms: a standard head keeps its id below the
-        // first word; a count-form head does not bind it (the corridor
-        // records' ids 3 above a head word of 1); a free slot contradicts
-        // the count-form (count == slots) but keeps its place in the
-        // standard form; words with the second above the first fit
-        // neither form.
+        // first word; a count-form or slots-above head does not bind it
+        // (the corridor records' ids 3, 5–7 above a head word of 1); a
+        // free slot contradicts the corridor forms' occupied-slot count
+        // (word2 == the occupied slots) but keeps its place in the
+        // standard form.
         assert_eq!(probe_edges(&head_words((3, 1), &[Some(2)])).map(|(_, _, ids, _)| ids).as_deref(), Some(&[2][..]));
         assert!(probe_edges(&head_words((3, 1), &[Some(3)])).is_none());
         assert_eq!(probe_edges(&head_words((1, 1), &[Some(3)])).map(|(_, _, ids, _)| ids).as_deref(), Some(&[3][..]));
         assert_eq!(probe_edges(&head_words((2, 2), &[Some(1), Some(3)])).map(|(_, _, ids, _)| ids).as_deref(), Some(&[1, 3][..]));
         assert!(probe_edges(&head_words((1, 1), &[None])).is_none());
         assert_eq!(probe_edges(&head_words((2, 1), &[None])).map(|(edges, _, _, _)| edges.len()), Some(0));
-        for words in [(1, 2), (2, 3)] {
-            assert!(probe_edges(&head_words(words, &[Some(1)])).is_none());
+        // The slots-above form: the recorded heads admit their recorded
+        // slot structure — ids above the head word, every slot occupied;
+        // a free slot or an id of 0 refuses.
+        assert_eq!(probe_edges(&head_words((1, 2), &[Some(3), Some(4)])).map(|(_, _, ids, _)| ids).as_deref(), Some(&[3, 4][..]));
+        assert_eq!(probe_edges(&head_words((1, 3), &[Some(5), Some(6), Some(7)])).map(|(_, _, ids, _)| ids).as_deref(), Some(&[5, 6, 7][..]));
+        assert!(probe_edges(&head_words((1, 2), &[None])).is_none());
+        assert!(probe_edges(&head_words((1, 3), &[Some(5), None, Some(7)])).is_none());
+        assert!(probe_edges(&head_words((1, 2), &[Some(0)])).is_none());
+    }
+
+    /// A feature-style root's main stream, built to the recorded frame:
+    /// `id`, the children's reference words, the empty container body and
+    /// the closing (`pairs` the closing's `(1, 100)` pairs).
+    pub(crate) fn root_bytes(id: i32, children: &[i32], table: (i32, i32), nodes: usize, pairs: usize) -> (Vec<u8>, usize) {
+        let mut w = W::new();
+        w.code(0);
+        w.raw(&0x04BEu16.to_le_bytes());
+        w.bl(id);
+        w.bl(children.len() as i32);
+        for &word in children {
+            w.bl(word);
         }
+        w.bl(0);
+        w.bl(32);
+        for b in [0, 1, 1, 1, 0, 1, 0] {
+            w.bit(b);
+        }
+        w.bl(table.0);
+        w.bl(table.1);
+        w.bl(1);
+        w.bl(0);
+        w.bl(0x8000_0001u32 as i32);
+        if nodes == 0 {
+            // The moved-out empty form: next free 1, none.
+            w.bl(1);
+            w.bl(0);
+            w.bl(0);
+        } else {
+            w.bl(2);
+            w.bl(nodes as i32);
+            w.bl(1);
+            for i in 0..nodes as i32 {
+                w.bd(10.0 * i as f64);
+                w.bd(20.0 * i as f64);
+                w.bd(0.0);
+                for b in [0, 1, 0] {
+                    w.bit(b);
+                }
+                w.bl(if i + 1 == nodes as i32 { 0 } else { i + 2 });
+            }
+        }
+        w.bl(1);
+        w.bl(0);
+        w.bl(2);
+        w.bl(0);
+        w.bl(0);
+        for _ in 0..pairs {
+            w.bl(1);
+            w.bl(100);
+        }
+        for _ in 0..6 {
+            w.bl(1);
+        }
+        for _ in 0..6 {
+            w.bl(0);
+        }
+        w.take()
+    }
+
+    /// A hand-built root with one made-up child reads: the child's
+    /// reference word comes back and the walk ends at the frame's end —
+    /// a stream a single bit short of the closing refuses.
+    #[test]
+    fn a_one_child_root_reads_and_the_walk_is_exact() {
+        let (data, bits) = root_bytes(30, &[0x8000_020Bu32 as i32], (1, 0), 0, 3);
+        assert_eq!(style_root(&data, 0, bits), Some(vec![0x8000_020Bu32 as i32]));
+        // Anything past the frame's end refuses: the walk is exact, not
+        // a prefix match.
+        assert!(style_root(&data, 0, bits - 1).is_none());
+    }
+
+    /// The live corpus's feature-style root (Assembly-2a.dwg's handle
+    /// 0x112F, the container-unknowns inventory's U-3; behind
+    /// `ACADRUST_CIVIL_TUTORIALS_DIR`, the #852 pattern): the recorded
+    /// record walks as one child, its class body is the frame
+    /// `root_bytes` builds bit for bit, and its decode carries the
+    /// recorded child, GUID and reference word.
+    #[test]
+    fn the_live_feature_style_root_walks() {
+        let Some(dir) = std::env::var_os("ACADRUST_CIVIL_TUTORIALS_DIR") else { return };
+        let path = std::path::Path::new(&dir).join("Assembly-2a.dwg");
+        if !path.exists() {
+            return;
+        }
+        let doc = crate::io::dwg::DwgReader::from_file(&path).unwrap().read().unwrap();
+        let arch = match doc.objects.get(&crate::types::Handle::new(0x112f)) {
+            Some(crate::objects::ObjectType::Arch(a)) => a.clone(),
+            _ => panic!("Assembly-2a carries the feature-style root 0x112f"),
+        };
+        let (data, start, end) = arch.main_stream().expect("the recorded main stream");
+        assert_eq!(style_root(data, start, end), Some(vec![0x8000_01EBu32 as i32]));
+        // The recorded class body is the frame bit for bit.
+        let (frame, bits) = root_bytes(30, &[0x8000_01EBu32 as i32], (1, 0), 0, 3);
+        assert_eq!(end - start, bits, "the recorded body's width");
+        for i in 0..bits {
+            let want = (frame[i / 8] >> (7 - i % 8)) & 1;
+            let got = (data[(start + i) / 8] >> (7 - (start + i) % 8)) & 1;
+            assert_eq!(got, want, "bit {i}");
+        }
+        // The decode: the recorded child, GUID and reference word.
+        let root = arch.feature_style_root().expect("the recorded root decodes");
+        assert_eq!(root.children, vec![0x1494u64]);
+        assert_eq!(root.guids, vec!["ab87e7e522d642ca7ff2cbadfb061883".to_string()]);
+        assert_eq!(root.reference_words, vec![0x8000_01EBu32 as i32]);
+    }
+
+    /// A root built to the frame reads; a word off the form refuses with
+    /// it: another collection key, a table with a point, a node in the
+    /// node list, the companions' closing variant, a reference word too
+    /// many.
+    #[test]
+    fn the_root_frame_refuses_another_form() {
+        let (data, bits) = root_bytes(30, &[0x8000_01EBu32 as i32, 0x8000_01ECu32 as i32], (1, 0), 0, 3);
+        assert_eq!(style_root(&data, 0, bits), Some(vec![0x8000_01EBu32 as i32, 0x8000_01ECu32 as i32]));
+        // Another collection key.
+        let (data, bits) = root_bytes(31, &[0x8000_01EBu32 as i32], (1, 0), 0, 3);
+        assert_eq!(style_root(&data, 0, bits), None);
+        // A table with a point (count 1): a site container, not a root.
+        let (data, bits) = root_bytes(30, &[], (1, 1), 0, 3);
+        assert_eq!(style_root(&data, 0, bits), None);
+        // A node in the node list: a companion, not a root.
+        let (data, bits) = root_bytes(30, &[], (1, 0), 1, 3);
+        assert_eq!(style_root(&data, 0, bits), None);
+        // The companions' closing variant (six pairs).
+        let (data, bits) = root_bytes(30, &[], (1, 0), 0, 6);
+        assert_eq!(style_root(&data, 0, bits), None);
+        // A stream ten bits short of the recorded form: the closing
+        // cannot fit, the walk refuses.
+        let (data, bits) = root_bytes(30, &[], (1, 0), 0, 3);
+        assert_eq!(style_root(&data, 0, bits - 10), None);
     }
 }

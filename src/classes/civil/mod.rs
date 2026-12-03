@@ -14,6 +14,7 @@ mod bits;
 mod cogo;
 mod corridor;
 mod grading;
+mod grid;
 mod intersection;
 mod labels;
 mod label_style;
@@ -38,9 +39,12 @@ pub use alignment::{
     display_station, AlignmentAnchor, AlignmentCriteria, AlignmentElement, AlignmentType, OffsetParameters, OffsetRegion, WideningTransition, AlignmentElementKind, AlignmentPiece, BestFitPoint, DesignSpeed, GeometryPoint, SpiralShape,
     StationEquation, CriticalStationData, SuperelevationCurveData, SuperelevationView, KeyValue};
 pub use cogo::{CogoPoint, PointGroupClassification, PointGroupOverrides, PointOverrides, PropertyValue, UserProperty};
-pub use create::{add_empty_tin_surface, add_tin_surface_with, add_assembly, add_pkt_subassembly, add_pkt_subassembly_on, PktSource, add_alignment, add_alignment_with_curves, add_offset_alignment, add_offset_alignment_with_widenings, Widening, add_alignment_of_kind, add_design_speeds, add_station_equations, add_superelevation, CriticalStation, CriticalStationKind, SuperelevationCurve, AlignmentKind, VertexCurve, add_corridor, add_corridor_with, add_cogo_point, create_cogo_point, point_creation_layer, point_creation_settings, set_point_creation_settings, PointCreationSettings, transformation_applied, NO_ELEVATION, add_intersection, add_point_group, add_point_group_query, add_profile, add_profile_entities, add_profile_with_curves, add_static_profile, add_surface_profile, add_surface_profile_with_chain, ProfileEntity, VerticalCurve, add_profile_view, add_profile_view_with_bands, add_profile_view_with_range, BandKind, BandStagger, ProfileViewBand, add_sample_line, add_sample_line_through, add_sample_line_group, add_sections, add_survey_figure, add_mass_haul_line, add_section_view, add_site, add_alignment_on_site, add_feature_line, add_parcel, add_parcel_meeting, add_parcel_drawn_rings, add_parcel_segment_record, DrawnRing, add_parcel_without_segment, parcel_name, PARCEL_STYLE_NAME, PARCEL_NUMBER, add_feature_line_vertices, FeatureLineVertex, add_tin_surface, cogo_points, ensure_civil, feature_line_vertices, remove_cogo_point, set_cogo_point, set_cogo_point_name, set_point_group, set_point_group_draw_order, set_point_group_overrides, set_point_group_query, set_point_group_styles, point_group_query, Comparison, PointAttribute, PointQuery, QueryConstant, QueryExpression, add_lot_line, add_pipe, add_pipe_network, add_pipe_of_family, add_structure, add_structure_of_family, connect_pipe, set_network_part_name, network_part_families, add_pressure_appurtenance, add_pressure_arc_pipe, add_pressure_cross, add_pressure_fitting, add_pressure_network, add_pressure_part, add_pressure_pipe, add_pressure_pipe_of_size, add_pressure_tee, connect_pressure_parts, pressure_part_descriptions, add_profile_view_style, add_profile_view_with_style, add_offset_profile, add_section_view_group, add_profile_view_style_with, set_feature_line_vertices, set_cogo_point_label_style, add_label_style, add_point_label_style, label_style, LabelStyle, add_intersection_with, add_intersection_with_curb_returns, IntersectionOffsets, CURB_RETURN_MARGIN, add_curb_return, add_curb_return_with, add_curb_return_with_profile, CurbReturnProfile, CurbReturnCurve,add_point_choice_property, add_point_property, add_point_property_classification, point_properties, set_cogo_point_property, add_pipe_of_size, network_pipe_sizes, add_structure_of_size, network_structure_size_fields, StructureSizeChoice, add_intersection_with_curb_return_profiles, CurbReturnProfiles, add_section_data_band_label_group, add_alignment_label_group, AlignmentGroupLabel, AlignmentLabelGroup, AlignmentLabelGroupKind, LabelKeyValue, LabelOverrideProperty, LabelOverrideValue, auto_feature_line_vertices, add_tin_surface_with_hidden, add_tin_surface_hidden, add_tin_surface_copy, add_tin_surface_from_triangles, add_tin_surface_with_properties, command_surface_style, default_surface_style, SurfaceProperties, add_alignment_with_best_fit_regression, BestFitRegression,
+pub use create::{add_segment_table, add_dem_grid_surface, add_empty_grid_surface, add_grid_volume_surface, add_tin_volume_surface, add_empty_tin_surface, add_tin_surface_with, add_assembly, add_pkt_subassembly, add_pkt_subassembly_on, PktSource, add_alignment, add_alignment_with_curves, add_offset_alignment, add_offset_alignment_with_widenings, Widening, add_alignment_of_kind, add_design_speeds, add_station_equations, add_superelevation, CriticalStation, CriticalStationKind, SuperelevationCurve, AlignmentKind, VertexCurve, add_corridor, add_corridor_with, add_cogo_point, create_cogo_point, point_creation_layer, point_creation_settings, set_point_creation_settings, PointCreationSettings, transformation_applied, NO_ELEVATION, add_intersection, add_point_group, add_point_group_query, add_profile, add_profile_entities, add_profile_with_curves, add_static_profile, add_surface_profile, add_surface_profile_with_chain, ProfileEntity, VerticalCurve, add_profile_view, add_profile_view_with_bands, add_profile_view_with_range, BandKind, BandStagger, ProfileViewBand, add_sample_line, add_sample_line_through, add_sample_line_group, add_sections, add_survey_figure, add_mass_haul_line, add_section_view, add_site, add_alignment_on_site, add_feature_line, add_parcel, add_parcel_meeting, add_parcel_drawn_rings, add_parcel_segment_record, DrawnRing, add_parcel_without_segment, parcel_name, PARCEL_STYLE_NAME, PARCEL_NUMBER, add_feature_line_vertices, FeatureLineVertex, add_tin_surface, cogo_points, ensure_civil, feature_line_vertices, remove_cogo_point, set_cogo_point, set_cogo_point_name, set_point_group, set_point_group_draw_order, set_point_group_overrides, set_point_group_query, set_point_group_styles, point_group_query, Comparison, PointAttribute, PointQuery, QueryConstant, QueryExpression, add_lot_line, add_pipe, add_pipe_network, add_pipe_of_family, add_structure, add_structure_of_family, connect_pipe, set_network_part_name, network_part_families, add_pressure_appurtenance, add_pressure_arc_pipe, add_pressure_cross, add_pressure_fitting, add_pressure_network, add_pressure_part, add_pressure_pipe, add_pressure_pipe_of_size, add_pressure_tee, connect_pressure_parts, pressure_part_descriptions, add_profile_view_style, add_profile_view_with_style, add_offset_profile, add_section_view_group, add_profile_view_style_with, set_feature_line_vertices, set_cogo_point_label_style, add_label_style, add_point_label_style, label_style, LabelStyle, add_intersection_with, add_intersection_with_curb_returns, IntersectionOffsets, CURB_RETURN_MARGIN, add_curb_return, add_curb_return_with, add_curb_return_with_profile, CurbReturnProfile, CurbReturnCurve,add_point_choice_property, add_point_property, add_point_property_classification, point_properties, set_cogo_point_property, add_pipe_of_size, network_pipe_sizes, add_structure_of_size, network_structure_size_fields, StructureSizeChoice, add_intersection_with_curb_return_profiles, CurbReturnProfiles, add_section_data_band_label_group, add_alignment_label_group, AlignmentGroupLabel, AlignmentLabelGroup, AlignmentLabelGroupKind, LabelKeyValue, LabelOverrideProperty, LabelOverrideValue, auto_feature_line_vertices, add_tin_surface_with_hidden, add_tin_surface_hidden, add_tin_surface_copy, add_tin_surface_from_triangles, add_tin_surface_with_properties, name_counter, set_name_counter, SURFACE_NAMES, object_layer, command_surface_style, default_surface_style, SurfaceProperties, add_alignment_with_best_fit_regression, BestFitRegression, add_parcel_segment_label, write_feature_style_root,
     stormwater_component_versions, stormwater_model_context, stormwater_schema_root,
-    StormWaterComponentContext, StormWaterComponentVersions, StormWaterModelContext, add_valignment_curve_label_group, CurveKind, CurveLabelGroup, ClassRun, default_class_run, add_valignment_station_label_group, StationLabelGroup, StationLabelGroupKind};
+    StormWaterComponentContext, StormWaterComponentVersions, StormWaterModelContext,
+    add_basic_analysis_parameters, add_depth_area_volume_table, add_volume_geometry_component, attach_mesh_data_schema, attach_pond_native_records, attach_stage_storage_design_table, add_connection_component, add_drainage_connector,
+    add_identity_component, add_outlet_details, attach_component_versions,
+    attach_extension_dictionary, attach_schema_root, set_connection_connector, add_valignment_curve_label_group, CurveKind, CurveLabelGroup, ClassRun, default_class_run, add_valignment_station_label_group, StationLabelGroup, StationLabelGroupKind, add_general_segment_label, GeneralSegmentPosition};
 pub use corridor::{CorridorBaseline, CorridorBoundary, CorridorDefinition, CorridorRegion, CorridorSurfaceDefinition, CurveStations, RegionFrequency, RegionTarget, TargetCurveStations, TargetKind};
 pub use grading::{CriteriaValue, GradingCriteria, GradingEntity, GradingGroup, GradingGroupRecord, GradingGroupTree};
 pub use intersection::IntersectionLayout;
@@ -51,14 +55,17 @@ pub use network::{PartField, PressurePipe, PressurePort};
 pub use parameters::{Parameter, ParameterValue};
 pub use profile::{CurveMinimumK, OffsetProfile, ProfileCriteria, ProfileLocking, ProfilePiece, ProfileViewFrame, Pvi};
 pub use parcel_segments::ParcelSegmentGeometry;
-pub use segment_labels::{SegmentLabel, SegmentLabelKind, SegmentTable};
+pub use segment_labels::{
+    GeneralSegmentAttached, GeneralSegmentBody, GeneralSegmentScaffold, SegmentLabel, SegmentLabelKind, SegmentTable,
+};
 pub use sample_lines::{SampleLines, SampleLineVertices, SectionViewGroupPlot};
 pub use section::{MassHaulViewFrame, SectionGeometry, SectionViewFrame};
 pub use style::{DisplayComponent, Marker, ProfileViewAxisStyle, ProfileViewAxisTitle, ProfileViewGrid, ProfileViewGridLines, ProfileViewStyleSettings, ProfileViewTicks, ProfileViewTitle, ViewAxes, ViewAxis};
 pub use subassembly::{AssemblyLayout, Attachment, SubassemblyShape};
 pub use survey::{SurveyFigure, SurveyFigureGeometry, SvFigureCurveCache};
 pub use view_frames::{MatchLine, MatchLineGeometry, SheetGeometry, ViewFrame, ViewFrameGeometry};
-pub use topology::{Topology, TopologyVertex};
+pub use topology::{FeatureStyleRoot, Topology, TopologyVertex};
+pub use grid::{grid_file_member, ElevationLimits, GridColumn, GridSurface, FILE_NODES};
 pub use tin::{TinBoundaryType, TinBreaklineType, TinDefinition, TinLines, TinOperation, TinSurface, TinTriangle, TinVertex};
 
 use super::arch::{ArchEntityData, ArchObject};
@@ -74,6 +81,8 @@ pub enum CivilKind {
     Profile,
     ProfileView,
     TinSurface,
+    /// Grid surface: an empty grid, a DEM grid or a grid volume surface.
+    GridSurface,
     Corridor,
     Assembly,
     Subassembly,
@@ -108,6 +117,7 @@ pub const ENTITY_CLASSES: &[(&str, &str, CivilKind)] = &[
     ("AECC_PROFILE", "AeccDbVAlignment", CivilKind::Profile),
     ("AECC_PROFILE_VIEW", "AeccDbGraphProfile", CivilKind::ProfileView),
     ("AECC_TIN_SURFACE", "AeccDbSurfaceTin", CivilKind::TinSurface),
+    ("AECC_GRID_SURFACE", "AeccDbSurfaceGrid", CivilKind::GridSurface),
     ("AECC_CORRIDOR", "AeccDbCorridor", CivilKind::Corridor),
     ("AECC_ASSEMBLY", "AeccDbAssembly", CivilKind::Assembly),
     ("AECC_SUBASSEMBLY", "AeccDbSubassembly", CivilKind::Subassembly),
@@ -299,6 +309,37 @@ impl ArchEntityData {
         tin::find(data, start, end)
     }
 
+    /// The grid a Civil 3D grid surface stores (an empty grid, a DEM grid or
+    /// a grid volume surface); `None` for other classes. See
+    /// [`GridSurface`].
+    pub fn grid_surface(&self) -> Option<GridSurface> {
+        if self.civil_kind() != Some(CivilKind::GridSurface) {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        grid::find(data, start, end)
+    }
+
+    /// A grid surface whose nodes are kept in a file beside the drawing:
+    /// the file's name after the drawing's (`_<handle>.grs`).
+    pub fn grid_surface_file(&self) -> Option<String> {
+        if self.civil_kind() != Some(CivilKind::GridSurface) {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        grid::in_file(data, start, end).then(|| self.decode().strings.into_iter().rev().find(|s| s.ends_with(".grs"))).flatten()
+    }
+
+    /// The grid of a surface whose nodes are kept in a file, from the
+    /// file's member (`grs`, unzipped).
+    pub fn grid_surface_from_file(&self, grs: &[u8]) -> Option<GridSurface> {
+        if self.civil_kind() != Some(CivilKind::GridSurface) {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        grid::from_file(data, start, end, grs)
+    }
+
     /// The surface's name: the first non-empty string after the
     /// definitions' texts. The application stores a created-by name before
     /// them (2027 samples: "", "", "leightkadmin", then the definitions'
@@ -309,11 +350,19 @@ impl ArchEntityData {
     /// whose definitions this grammar does not read names `None` — its
     /// text boundary is unknown.
     pub fn surface_name(&self) -> Option<String> {
-        if self.civil_kind() != Some(CivilKind::TinSurface) {
-            return None;
-        }
+        let grid = match self.civil_kind() {
+            Some(CivilKind::TinSurface) => false,
+            Some(CivilKind::GridSurface) => true,
+            _ => return None,
+        };
         let (data, start, end) = self.main_stream()?;
-        let texts = match tin::definitions(data, start, end) {
+        let found = if grid {
+            let mut bits = bits::Bits::new(data, tin::definitions_at(data, start, end)?, end);
+            Some(grid::definitions(&mut bits)?)
+        } else {
+            tin::definitions(data, start, end)
+        };
+        let texts = match found {
             Some(d) => d.list.iter().map(TinDefinition::text_count).sum::<usize>() + 2 * d.ranges,
             None => match tin::definitions_count(data, start, end) {
                 None => 0,
@@ -352,12 +401,16 @@ impl ArchEntityData {
     /// than a guessed boundary — unless its definitions keep no texts, when
     /// no boundary is needed (the Civil 2013 surfaces, whose leading texts
     /// also hold the source drawing's path).
+    ///
+    /// A grid surface's definitions read the same way (a DEM file, a grid
+    /// volume's comparison; none for an empty grid).
     pub fn tin_definitions(&self) -> Option<(Vec<TinDefinition>, bool)> {
-        if self.civil_kind() != Some(CivilKind::TinSurface) {
-            return None;
-        }
         let (data, start, end) = self.main_stream()?;
-        let found = tin::definitions(data, start, end)?;
+        let found = match self.civil_kind() {
+            Some(CivilKind::TinSurface) => tin::definitions(data, start, end)?,
+            Some(CivilKind::GridSurface) => grid::definitions(&mut bits::Bits::new(data, tin::definitions_at(data, start, end)?, end))?,
+            _ => return None,
+        };
         let strings = self.decode().strings;
         let refs = self.typed_handles();
         let need = found.list.iter().map(TinDefinition::text_count).sum::<usize>() + 2 * found.ranges;
@@ -903,9 +956,12 @@ impl ArchEntityData {
     /// computed at view time — of Assembly-2a's "Centerline EG" 325 points
     /// only 44 match a fresh `TinSurface.FindElevationAtXY` bit-exact
     /// (live-verified 2026-11-30) — so a decoded record keeps them only
-    /// through this chain. Empty for design profiles (their entity list
-    /// reads through [`Self::profile_pvis`] and [`Self::profile_pieces`])
-    /// and for forms the grammar refuses (see `profile::surface_chain`).
+    /// through this chain. Reads the kind-7 whole sampled record and the
+    /// kind-5 offset-sampled record (whose pieces restart at resampled
+    /// joints; the landings join the chain). Empty for design profiles
+    /// (their entity list reads through [`Self::profile_pvis`] and
+    /// [`Self::profile_pieces`]) and for forms the grammar refuses (see
+    /// `profile::surface_chain`).
     pub fn profile_surface_chain(&self) -> Vec<Pvi> {
         if self.civil_kind() != Some(CivilKind::Profile) {
             return Vec::new();
@@ -1336,7 +1392,10 @@ impl ArchEntityData {
     }
 
     /// Points of a Civil 3D section (`AECC_SECTION`, `AECC_SECTION_CORRIDOR`)
-    /// in its (offset, elevation) frame, with the point pairs it links.
+    /// in its (offset, elevation) frame, with the point pairs it links —
+    /// the stored chain in full, the swath-edge pairs the application's
+    /// live getter omits included. A corridor section's record stores no
+    /// geometry, so both lists come back empty for one.
     pub fn section_geometry(&self) -> Option<SectionGeometry> {
         if !matches!(self.dxf_name.as_str(), "AECC_SECTION" | "AECC_SECTION_CORRIDOR") {
             return None;
@@ -1750,6 +1809,19 @@ impl ArchEntityData {
         segment_labels::table(data, start, end, &handles)
     }
 
+    /// A general segment label's (`AECC_GENERAL_SEGMENT_LABEL`) class
+    /// body in its attached form (or the dragged-off/reversed record's
+    /// classification): the ratio and distance words, the revision and
+    /// placement bytes, and the carried scaffold; see
+    /// [`segment_labels::GeneralSegmentBody`].
+    pub fn general_segment_body(&self) -> Option<GeneralSegmentBody> {
+        if self.dxf_name != "AECC_GENERAL_SEGMENT_LABEL" {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        segment_labels::general_body(data, start, end)
+    }
+
     /// The edge id a parcel-segment record carries in its site container's
     /// arrangement (the second BL after the head's tag and residual bits):
     ///
@@ -1859,16 +1931,86 @@ impl ArchObject {
         topology::topology(data, start, end)
     }
 
+    /// The drawing's feature-line style collection: the child styles the
+    /// root `AECC_FEATURE_STYLE` record lists (see
+    /// [`topology::style_root`] for the form). The root is one per
+    /// drawing, owned by the style tree's feature-styles node; each child
+    /// is an `AECC_FEATURE_STYLE` record of this root's. `None` for a
+    /// site container or companion (the forms refuse each other) and for
+    /// a record whose references or texts do not hold one entry per
+    /// child.
+    pub fn feature_style_root(&self) -> Option<FeatureStyleRoot> {
+        if !self.dxf_name.eq_ignore_ascii_case("AECC_FEATURE_STYLE") {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        let words = topology::style_root(data, start, end)?;
+        let decoded = self.decode();
+        let n = words.len();
+        (decoded.handles.len() == n).then_some(())?;
+        (decoded.strings.len() >= n + 1).then_some(())?;
+        let guids = &decoded.strings[1..=n];
+        guids.iter().all(|t| t.len() == 32 && t.chars().all(|c| c.is_ascii_hexdigit())).then_some(())?;
+        Some(FeatureStyleRoot {
+            children: decoded.handles[..n].to_vec(),
+            guids: guids.to_vec(),
+            reference_words: words,
+        })
+    }
+
     /// The vertices of the edge with id `edge` in a site container
     /// (`AECC_FEATURE_STYLE`) — the corridor-target containers an auto
     /// feature line (`AECC_AUTO_FEATURE_LINE`) names included, whose
-    /// count-form edges head [`Self::topology`] reads. `None` when the
+    /// count-form or slots-above edges head [`Self::topology`] reads.
+    /// `None` when the
     /// record is not a container, its topology does not read, or it keeps
     /// no edge with `edge`'s id.
     pub fn corridor_edge_vertices(&self, edge: i32) -> Option<Vec<TopologyVertex>> {
         let topology = self.topology()?;
         let index = topology.edge_ids.iter().position(|id| *id == edge)?;
         topology.edges.into_iter().nth(index)
+    }
+
+    /// The grading solution solids a graded site container
+    /// (`AECC_FEATURE_STYLE`) keeps: one parsed ACIS SAB document per
+    /// element face that carries a modeler stream, in element order — the
+    /// gradings' solution B-reps as the public `ASM BinaryFile4` form
+    /// stores them (one `body` per stream, the full topology/geometry
+    /// record chain of the public ACIS SAB grammar). The streams are
+    /// world-space: on the tutorial corpus the points are the solutions'
+    /// drawing coordinates, each inside its drawing's own extents (see
+    /// `tests/civil_grading_sab_streams.rs`, the env-gated proof).
+    /// The frames around each stream are the container's own elements
+    /// walk (see [`Self::topology`] and [`Self::feature_line_topology`]):
+    /// nothing is scanned for, and a stream that does not parse to its
+    /// end marker refuses the walk as `None`.
+    ///
+    /// `Some(vec![])` is a container whose elements carry no modeler
+    /// stream (an ungraded site); `None` is a container whose elements
+    /// section refuses (a parcel site's interaction records) or whose
+    /// body is not a site container's. The documents are the raw record
+    /// chain, not a B-rep model — naming the solids' semantics is a
+    /// follow-up.
+    pub fn element_solids(&self) -> Option<Vec<crate::entities::acis::SatDocument>> {
+        if !self.dxf_name.eq_ignore_ascii_case("AECC_FEATURE_STYLE") {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        topology::element_solids(data, start, end)
+    }
+
+    /// The raw modeler streams behind
+    /// [`element_solids`](Self::element_solids): the same elements, the
+    /// bytes each document was parsed from (each through its end marker).
+    /// The typed `ASM BinaryFile4` codec's round-trip proof reads these —
+    /// the env-gated corpus comparison in `tests/asm_sab_emit.rs` decodes
+    /// and re-emits every stream byte-identically.
+    pub fn element_solid_streams(&self) -> Option<Vec<Vec<u8>>> {
+        if !self.dxf_name.eq_ignore_ascii_case("AECC_FEATURE_STYLE") {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        topology::element_solid_streams(data, start, end)
     }
 
     /// The feature-line topology of a site container

@@ -39,7 +39,7 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
             reason: format!("layout {name} was not found"),
             source: EntityRef {
                 handle: Handle::NULL,
-                insert_path: Vec::new(),
+                insert_path: std::sync::Arc::from([]),
             },
         });
         return scene;
@@ -59,6 +59,7 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
         ttf_fonts: HashMap::new(),
         sheet,
         pattern_scale: 1.0,
+        block_scale: 1.0,
         viewport_frozen: HashSet::new(),
         solid_style: options.solid_style,
         chord_tolerance: options.chord_tolerance,
@@ -259,6 +260,11 @@ struct Compiler<'a> {
     /// viewport scale when `PSLTSCALE` is off, because the picture is already
     /// in paper units.
     pattern_scale: f64,
+    /// Scale of the inserts around the entity being drawn, for its linetype:
+    /// a block's linetype is generated in block space, so its dashes, gaps
+    /// and mark offsets grow with the insert like the marks themselves (which
+    /// are drawn through [`Self::active_transform`]). See [`insert_block_scale`].
+    block_scale: f64,
     viewport_frozen: HashSet<Handle>,
     solid_style: super::SolidStyle,
     /// ACIS chord tolerance from [`CompileOptions::chord_tolerance`](super::CompileOptions::chord_tolerance).
@@ -551,7 +557,7 @@ impl Compiler<'_> {
                 reason: "drawing view shows only in its layout viewport".to_string(),
                 source: EntityRef {
                     handle: insert.common.handle,
-                    insert_path: Vec::new(),
+                    insert_path: std::sync::Arc::from([]),
                 },
             });
         }
@@ -685,6 +691,7 @@ impl Compiler<'_> {
         // applied here to model units, would cut every dashed curve into
         // thousands of strokes for nothing.
         self.measuring = true;
+        let saved_block_scale = std::mem::replace(&mut self.block_scale, 1.0);
         self.stack.insert("*model_space".to_string());
         for handle in handles {
             let Some(entity) = self.doc.get_entity(handle) else {
@@ -727,6 +734,7 @@ impl Compiler<'_> {
             self.scene.skipped.clear();
         }
         self.stack.remove("*model_space");
+        self.block_scale = saved_block_scale;
         self.measuring = false;
         self.decorated_sources.clear();
         self.viewport_frozen = saved_frozen;
@@ -925,7 +933,7 @@ impl Compiler<'_> {
         }
         let source = EntityRef {
             handle: entity.common().handle,
-            insert_path: path.to_vec(),
+            insert_path: path.into(),
         };
         if self.budget_spent(entity, &source) {
             return;
@@ -1581,7 +1589,10 @@ impl Compiler<'_> {
             }
         }
         let saved_viewport = self.current_viewport.replace(viewport.common.handle);
+        // Model space starts outside any insert, whatever holds the viewport.
+        let saved_block_scale = std::mem::replace(&mut self.block_scale, 1.0);
         self.walk_block("*Model_Space", &Frame::model(), &to_paper, &[]);
+        self.block_scale = saved_block_scale;
         self.current_viewport = saved_viewport;
         self.model_viewports += 1;
         self.viewport_cull = saved_cull;
@@ -1864,7 +1875,7 @@ impl Compiler<'_> {
                 reason: format!("block {} is missing", insert.block_name),
                 source: EntityRef {
                     handle: insert.common.handle,
-                    insert_path: path.to_vec(),
+                    insert_path: path.into(),
                 },
             });
             return;
@@ -1875,7 +1886,7 @@ impl Compiler<'_> {
                 reason: "unresolved xref".to_string(),
                 source: EntityRef {
                     handle: insert.common.handle,
-                    insert_path: path.to_vec(),
+                    insert_path: path.into(),
                 },
             });
             return;
@@ -1887,7 +1898,7 @@ impl Compiler<'_> {
                 reason: "block cycle".to_string(),
                 source: EntityRef {
                     handle: insert.common.handle,
-                    insert_path: path.to_vec(),
+                    insert_path: path.into(),
                 },
             });
             return;
@@ -1899,7 +1910,7 @@ impl Compiler<'_> {
                 reason: "insert array is too large".to_string(),
                 source: EntityRef {
                     handle: insert.common.handle,
-                    insert_path: path.to_vec(),
+                    insert_path: path.into(),
                 },
             });
             return;
@@ -1910,6 +1921,8 @@ impl Compiler<'_> {
         let base = Transform::from_translation(record.base_point * -1.0);
         self.stack.insert(key.clone());
         let handles = self.ordered_handles(record);
+        let saved_block_scale = self.block_scale;
+        self.block_scale *= insert_block_scale(insert);
         for cell in cells {
             let to_world = base.then(&cell).then(transform);
             let stroke_from = self.scene.strokes.len();
@@ -1938,6 +1951,7 @@ impl Compiler<'_> {
                 );
             }
         }
+        self.block_scale = saved_block_scale;
         for attribute in &insert.attributes {
             if attribute.flags.invisible {
                 continue;
@@ -1986,11 +2000,23 @@ impl Compiler<'_> {
             self.emit_plain(&points, &[], style, source);
             return;
         }
+        let mut lacks_glyphs = false;
         let produced = match self.font_for(style_name) {
             None => None,
-            Some(FaceFont::Shape(font)) => Some(PreparedLabel::Strokes(
-                super::text_draw::place_label(font, label),
-            )),
+            Some(FaceFont::Shape(font)) => {
+                // A character the shape font has no shape for draws nothing
+                // (CJK text under the stroke font that stands in for a
+                // missing SHX/big font): reported below so a viewer can tell.
+                lacks_glyphs = label.shape_number.is_none()
+                    && label.text.chars().any(|ch| {
+                        !ch.is_whitespace()
+                            && u16::try_from(u32::from(ch))
+                                .map_or(true, |number| !font.contains_number(number))
+                    });
+                Some(PreparedLabel::Strokes(super::text_draw::place_label(
+                    font, label,
+                )))
+            }
             Some(FaceFont::TrueType(font)) => Some(PreparedLabel::TrueType(font.clone())),
         };
         let Some(produced) = produced else {
@@ -2001,6 +2027,18 @@ impl Compiler<'_> {
             });
             return;
         };
+        if lacks_glyphs
+            && !self
+                .scene
+                .fallbacks
+                .last()
+                .is_some_and(|entry| entry.source == source)
+        {
+            self.scene.fallbacks.push(FallbackEntry {
+                kind: kind_of(entity).to_string(),
+                source: source.clone(),
+            });
+        }
         let mut style = resolve_style(self.doc, entity.common(), frame, &self.visual, self.sheet);
         apply_face_color(&mut style.rgb, self.visual.face_color);
         let style = self.styles.share(style);
@@ -2015,6 +2053,9 @@ impl Compiler<'_> {
                     );
                 }
             }
+            // A run without text shows nothing; a shape number has no
+            // TrueType glyph either.
+            PreparedLabel::TrueType(_) if label.text.is_empty() => {}
             PreparedLabel::TrueType(font) => {
                 self.note_memory_font(&font);
                 let anchor = world(
@@ -2537,6 +2578,7 @@ impl Compiler<'_> {
             frame,
             &self.visual,
             self.pattern_scale,
+            self.block_scale,
         );
         let marks = self.drawable_marks(marks);
         let marks = self.measured_marks(marks, || points.to_vec(), entity, frame, &source);
@@ -2728,6 +2770,7 @@ impl Compiler<'_> {
             frame,
             &self.visual,
             self.pattern_scale,
+            self.block_scale,
         );
         let marks = self.drawable_marks(marks);
         let marks = self.measured_marks(
@@ -3648,10 +3691,13 @@ impl Compiler<'_> {
             .then(&Transform::from_scaling(scale))
             .then(&Transform::from_translation(target_center));
         let final_transform = local.then(transform);
-        let mut path = source.insert_path.clone();
+        let mut path = source.insert_path.to_vec();
         path.push(entity.common().handle);
         let child_frame = Frame::from_insert(frame, entity.common());
+        let saved_block_scale = self.block_scale;
+        self.block_scale *= plane_block_scale(scale.x, scale.y);
         self.walk_block(name, &child_frame, &final_transform, &path);
+        self.block_scale = saved_block_scale;
         true
     }
 
@@ -4679,14 +4725,14 @@ fn whole_pattern(
     patterns: Option<&mut PatternTable>,
     length: f64,
     elements: &[f64],
-) -> Option<StrokePattern> {
+) -> Option<Box<StrokePattern>> {
     let patterns = patterns?;
     let stretch = fit_stretch(length, elements)?;
-    Some(StrokePattern {
+    Some(Box::new(StrokePattern {
         pattern: patterns.intern(elements),
         stretch,
         phase: 0.0,
-    })
+    }))
 }
 
 /// Returns the vertices of the dashes it emitted (0 for a continuous chain).
@@ -6021,7 +6067,7 @@ fn clip_recent_geometry(
         .strokes
         .split_off(stroke_from.min(scene.strokes.len()));
     for stroke in fresh {
-        if let Some(pattern) = stroke.pattern {
+        if let Some(pattern) = stroke.pattern.as_deref().copied() {
             clip_patterned_stroke(scene, &stroke, pattern, patterns, polygon);
             continue;
         }
@@ -6175,10 +6221,10 @@ fn clip_patterned_stroke(
         source: stroke.source.clone(),
         path: stroke.path,
         curves,
-        pattern: Some(StrokePattern {
+        pattern: Some(Box::new(StrokePattern {
             phase: phase_at(offset),
             ..pattern
-        }),
+        })),
         order: stroke.order,
     };
     if !stroke.curves.is_empty() {
@@ -6268,6 +6314,27 @@ fn clip_picture_intersection(
             start.1[1] + (end.1[1] - start.1[1]) * t as f32,
         ],
     )
+}
+
+/// Linetype scale of the contents of `insert`, see [`plane_block_scale`].
+fn insert_block_scale(insert: &Insert) -> f64 {
+    plane_block_scale(insert.x_scale(), insert.y_scale())
+}
+
+/// Linetype scale of block contents placed with scales `x` and `y` in the
+/// block's plane: their geometric mean, so mirrored blocks draw the same
+/// dashes. Exact for a uniform scale in that plane; for a non-uniform one the
+/// dashes of a curve cannot follow both axes once fitted along its world
+/// length, and this keeps their size between the two. The Z scale and any
+/// rotation out of the block's plane are ignored: a linetype is drawn in
+/// the plane of its curve.
+fn plane_block_scale(x: f64, y: f64) -> f64 {
+    let scale = (x * y).abs().sqrt();
+    if scale.is_finite() {
+        scale
+    } else {
+        1.0
+    }
 }
 
 fn cell_transforms(insert: &Insert) -> Vec<Transform> {
