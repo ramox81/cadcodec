@@ -243,6 +243,7 @@ pub mod notification;
 pub mod objects;
 pub mod plot_style;
 pub mod sheet_set;
+pub mod shx;
 pub mod tables;
 pub mod types;
 pub mod vba;
@@ -264,7 +265,7 @@ pub use entities::{
     Arc, CheckedProxyGraphicRecord, CheckedProxyGraphics, Circle, Ellipse, EmbeddedEntity, Entity,
     EntityType, Line, LwPolyline, MText, Point, Polyline, ProxyGraphicCommand, ProxyGraphicError,
     ProxyGraphicErrorReason, ProxyGraphicRecord, ProxyGraphics, ProxyLegacyText,
-    ProxyLegacyTextStyle, ProxyStyledUnicodeText, ProxyUnicodeText, Spline, Text,
+    ProxyLegacyTextStyle, ProxyLwPolyline, ProxyStyledUnicodeText, ProxyUnicodeText, Spline, Text,
 };
 
 // Re-export table types

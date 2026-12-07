@@ -39,7 +39,7 @@ pub use alignment::{
     display_station, AlignmentAnchor, AlignmentCriteria, AlignmentElement, AlignmentType, OffsetParameters, OffsetRegion, WideningTransition, AlignmentElementKind, AlignmentPiece, BestFitPoint, DesignSpeed, GeometryPoint, SpiralShape,
     StationEquation, CriticalStationData, SuperelevationCurveData, SuperelevationView, KeyValue};
 pub use cogo::{CogoPoint, PointGroupClassification, PointGroupOverrides, PointOverrides, PropertyValue, UserProperty};
-pub use create::{add_segment_table, add_dem_grid_surface, dem_grid, add_empty_grid_surface, add_grid_volume_surface, add_tin_volume_surface, add_empty_tin_surface, add_tin_surface_with, add_assembly, add_pkt_subassembly, add_pkt_subassembly_on, PktSource, add_alignment, add_alignment_with_curves, add_offset_alignment, add_offset_alignment_with_widenings, Widening, add_alignment_of_kind, add_design_speeds, add_station_equations, add_superelevation, CriticalStation, CriticalStationKind, SuperelevationCurve, AlignmentKind, VertexCurve, add_corridor, add_corridor_with, add_cogo_point, create_cogo_point, point_creation_layer, point_creation_settings, set_point_creation_settings, PointCreationSettings, transformation_applied, NO_ELEVATION, add_intersection, add_point_group, add_point_group_query, add_profile, add_profile_entities, add_profile_with_curves, add_static_profile, add_surface_profile, add_surface_profile_with_chain, ProfileEntity, VerticalCurve, add_profile_view, add_profile_view_with_bands, add_profile_view_with_range, BandKind, BandStagger, ProfileViewBand, add_sample_line, add_sample_line_through, add_sample_line_group, add_sections, add_survey_figure, add_mass_haul_line, add_section_view, add_site, add_alignment_on_site, add_feature_line, add_parcel, add_parcel_meeting, add_parcel_drawn_rings, add_parcel_segment_record, DrawnRing, add_parcel_without_segment, parcel_name, PARCEL_STYLE_NAME, PARCEL_NUMBER, add_feature_line_vertices, FeatureLineVertex, add_tin_surface, cogo_points, ensure_civil, feature_line_vertices, remove_cogo_point, set_cogo_point, set_cogo_point_name, set_point_group, set_point_group_draw_order, set_point_group_overrides, set_point_group_query, set_point_group_styles, point_group_query, Comparison, PointAttribute, PointQuery, QueryConstant, QueryExpression, add_lot_line, add_pipe, add_pipe_network, add_pipe_of_family, add_structure, add_structure_of_family, connect_pipe, set_network_part_name, network_part_families, add_pressure_appurtenance, add_pressure_arc_pipe, add_pressure_cross, add_pressure_fitting, add_pressure_network, add_pressure_part, add_pressure_pipe, add_pressure_pipe_of_size, add_pressure_tee, connect_pressure_parts, pressure_part_descriptions, add_profile_view_style, add_profile_view_with_style, add_offset_profile, add_section_view_group, add_profile_view_style_with, set_feature_line_vertices, set_cogo_point_label_style, add_label_style, add_point_label_style, label_style, LabelStyle, add_intersection_with, add_intersection_with_curb_returns, IntersectionOffsets, CURB_RETURN_MARGIN, add_curb_return, add_curb_return_with, add_curb_return_with_profile, CurbReturnProfile, CurbReturnCurve,add_point_choice_property, add_point_property, add_point_property_classification, point_properties, set_cogo_point_property, add_pipe_of_size, network_pipe_sizes, add_structure_of_size, network_structure_size_fields, StructureSizeChoice, add_intersection_with_curb_return_profiles, CurbReturnProfiles, add_section_data_band_label_group, add_alignment_label_group, AlignmentGroupLabel, AlignmentLabelGroup, AlignmentLabelGroupKind, LabelKeyValue, LabelOverrideProperty, LabelOverrideValue, auto_feature_line_vertices, add_tin_surface_with_hidden, add_tin_surface_hidden, add_tin_surface_copy, add_tin_surface_from_triangles, add_tin_surface_with_properties, name_counter, set_name_counter, SURFACE_NAMES, object_layer, command_surface_style, default_surface_style, SurfaceProperties, add_alignment_with_best_fit_regression, BestFitRegression, add_parcel_segment_label, write_feature_style_root,
+pub use create::{add_segment_table, add_dem_grid_surface, dem_grid, add_empty_grid_surface, add_grid_volume_surface, add_tin_volume_surface, add_empty_tin_surface, add_tin_surface_with, add_assembly, add_pkt_subassembly, add_pkt_subassembly_on, PktSource, add_alignment, add_alignment_with_curves, add_offset_alignment, add_offset_alignment_with_widenings, Widening, add_alignment_of_kind, add_design_speeds, add_station_equations, add_superelevation, CriticalStation, CriticalStationKind, SuperelevationCurve, AlignmentKind, VertexCurve, add_corridor, add_corridor_with, add_cogo_point, create_cogo_point, point_creation_layer, point_creation_settings, set_point_creation_settings, PointCreationSettings, transformation_applied, NO_ELEVATION, add_intersection, add_point_group, add_point_group_query, add_profile, add_profile_entities, add_profile_with_curves, add_static_profile, add_surface_profile, add_surface_profile_with_chain, ProfileEntity, VerticalCurve, add_profile_view, add_profile_view_with_bands, add_profile_view_with_range, BandKind, BandStagger, ProfileViewBand, add_sample_line, add_sample_line_through, add_sample_line_group, add_sections, add_survey_figure, add_survey_figure_curved, add_mass_haul_line, add_section_view, add_site, add_alignment_on_site, add_feature_line, add_parcel, add_parcel_meeting, add_parcel_drawn_rings, add_parcel_segment_record, DrawnRing, add_parcel_without_segment, parcel_name, PARCEL_STYLE_NAME, PARCEL_NUMBER, add_feature_line_vertices, FeatureLineVertex, add_tin_surface, cogo_points, ensure_civil, feature_line_vertices, remove_cogo_point, set_cogo_point, set_cogo_point_name, set_point_group, set_point_group_draw_order, set_point_group_overrides, set_point_group_query, set_point_group_styles, point_group_query, Comparison, PointAttribute, PointQuery, QueryConstant, QueryExpression, add_lot_line, add_pipe, add_pipe_network, add_pipe_of_family, add_structure, add_structure_of_family, connect_pipe, set_network_part_name, network_part_families, add_pressure_appurtenance, add_pressure_arc_pipe, add_pressure_cross, add_pressure_fitting, add_pressure_network, add_pressure_part, add_pressure_pipe, add_pressure_pipe_of_size, add_pressure_tee, connect_pressure_parts, pressure_part_descriptions, add_profile_view_style, add_profile_view_with_style, add_offset_profile, add_section_view_group, add_profile_view_style_with, set_feature_line_vertices, set_cogo_point_label_style, add_label_style, add_point_label_style, label_style, LabelStyle, add_intersection_with, add_intersection_with_curb_returns, IntersectionOffsets, CURB_RETURN_MARGIN, add_curb_return, add_curb_return_with, add_curb_return_with_profile, CurbReturnProfile, CurbReturnCurve,add_point_choice_property, add_point_property, add_point_property_classification, point_properties, set_cogo_point_property, add_pipe_of_size, network_pipe_sizes, add_structure_of_size, network_structure_size_fields, StructureSizeChoice, add_intersection_with_curb_return_profiles, CurbReturnProfiles, add_section_data_band_label_group, add_alignment_label_group, AlignmentGroupLabel, AlignmentLabelGroup, AlignmentLabelGroupKind, LabelKeyValue, LabelOverrideProperty, LabelOverrideValue, auto_feature_line_vertices, add_tin_surface_with_hidden, add_tin_surface_hidden, add_tin_surface_copy, add_tin_surface_merged, MergeKeep, add_tin_surface_from_triangles, add_tin_surface_with_properties, add_tin_surface_with_crossing, name_counter, set_name_counter, SURFACE_NAMES, object_layer, command_surface_style, default_surface_style, SurfaceProperties, add_alignment_with_best_fit_regression, BestFitRegression, add_parcel_segment_label, write_feature_style_root,
     stormwater_component_versions, stormwater_model_context, stormwater_schema_root,
     StormWaterComponentContext, StormWaterComponentVersions, StormWaterModelContext,
     add_basic_analysis_parameters, add_depth_area_volume_table, add_volume_geometry_component, attach_mesh_data_schema, attach_pond_native_records, attach_stage_storage_design_table, add_connection_component, add_drainage_connector,
@@ -56,7 +56,7 @@ pub use parameters::{Parameter, ParameterValue};
 pub use profile::{CurveMinimumK, OffsetProfile, ProfileCriteria, ProfileForm, ProfileHeader, ProfileLocking, ProfilePiece, ProfileViewFrame, Pvi, StoredProfileDefinition, StoredProfileEntity};
 pub use parcel_segments::ParcelSegmentGeometry;
 pub use segment_labels::{
-    GeneralSegmentAttached, GeneralSegmentBody, GeneralSegmentScaffold, SegmentLabel, SegmentLabelKind, SegmentTable,
+    GeneralSegmentAttached, GeneralSegmentBody, GeneralSegmentFigureAttached, GeneralSegmentScaffold, SegmentLabel, SegmentLabelKind, SegmentTable,
 };
 pub use sample_lines::{SampleLines, SampleLineVertices, SectionViewGroupPlot};
 pub use section::{MassHaulViewFrame, SectionGeometry, SectionViewFrame};
@@ -66,7 +66,7 @@ pub use survey::{SurveyFigure, SurveyFigureGeometry, SvFigureCurveCache};
 pub use view_frames::{MatchLine, MatchLineGeometry, SheetGeometry, ViewFrame, ViewFrameGeometry};
 pub use topology::{FeatureStyleRoot, Topology, TopologyVertex};
 pub use grid::{grid_file_member, ElevationLimits, GridColumn, GridSurface, FILE_NODES};
-pub use tin::{TinBoundaryType, TinBreaklineType, TinDefinition, TinLines, TinOperation, TinSurface, TinTriangle, TinVertex};
+pub use tin::{TinBoundaryType, TinBreaklineType, TinCrossingElevation, TinDefinition, TinLines, TinOperation, TinSurface, TinTriangle, TinVertex};
 
 use super::arch::{ArchEntityData, ArchObject};
 pub(crate) use network::connector_count as network_connector_count;
@@ -405,7 +405,8 @@ impl ArchEntityData {
     /// records this crate writes keep the name
     /// right after the texts, so it is read there as a fallback. A record
     /// whose definitions this grammar does not read names `None` — its
-    /// text boundary is unknown.
+    /// text boundary is unknown. A compact TIN data reference can supply its
+    /// local name when both DWG filenames and the source name agree.
     pub fn surface_name(&self) -> Option<String> {
         let grid = match self.civil_kind() {
             Some(CivilKind::TinSurface) => false,
@@ -413,6 +414,12 @@ impl ArchEntityData {
             _ => return None,
         };
         let (data, start, end) = self.main_stream()?;
+        let strings = self.decode().strings;
+        if !grid {
+            if let Some(name) = tin::compact_reference_name(&strings) {
+                return Some(name.to_owned());
+            }
+        }
         let found = if grid {
             let mut bits = bits::Bits::new(data, tin::definitions_at(data, start, end)?, end);
             Some(grid::definitions(&mut bits)?)
@@ -426,7 +433,6 @@ impl ArchEntityData {
                 Some(_) => return None,
             },
         };
-        let strings = self.decode().strings;
         // The stream ends with the name, the description and one empty
         // text; without a created-by name it runs exactly that long (the
         // records this crate writes and the application's own surfaces made
@@ -1227,20 +1233,14 @@ impl ArchEntityData {
     ///   a keyed class head without keys), 128 zero bits, BL marker, BL edge,
     ///   7 bits, BS 0x04BE
     /// ```
-    /// The application writes marker 0 or 1 before the edge in this form.
+    /// The keyed form uses the same header as [`Self::auto_feature_line_edge`].
+    /// Both forms accept marker 0 or 1 before the edge.
     pub fn feature_line_edge(&self) -> Option<i32> {
         if self.dxf_name != "AECC_FEATURE_LINE" {
             return None;
         }
-        let (data, start, end) = self.main_stream()?;
-        let mut bits = bits::Bits::new(data, start, end);
-        for _ in 0..6 {
-            bits.bit_long()?;
-        }
-        (bits.bits_value(6)? == 0b010010).then_some(())?;
-        bits.skip(128)?;
-        matches!(bits.bit_long()?, 0 | 1).then_some(())?;
-        bits.bit_long()
+        let (marker, edge) = self.site_feature_line_edge()?;
+        matches!(marker, 0 | 1).then_some(edge)
     }
 
     /// Name and description of a feature line. Records the application
@@ -1320,6 +1320,12 @@ impl ArchEntityData {
         if self.dxf_name != "AECC_AUTO_FEATURE_LINE" {
             return None;
         }
+        let (marker, edge) = self.site_feature_line_edge()?;
+        (marker == 0).then_some(edge)
+    }
+
+    /// Feature-line site-edge header shared by the regular and auto classes.
+    fn site_feature_line_edge(&self) -> Option<(i32, i32)> {
         let (data, start, end) = self.main_stream()?;
         let mut b = bits::Bits::new(data, start, end);
         for _ in 0..6 {
@@ -1331,13 +1337,12 @@ impl ArchEntityData {
                     alignment::key(&mut b)?;
                 }
                 b.bit_long()?;
-                b.pos += 121;
+                b.skip(121)?;
             }
             0b01_0010 => b.skip(128)?,
             _ => return None,
         }
-        (b.bit_long()? == 0).then_some(())?;
-        b.bit_long()
+        Some((b.bit_long()?, b.bit_long()?))
     }
 
     /// Name and creator of a corridor-generated feature line
@@ -1789,20 +1794,22 @@ impl ArchEntityData {
         subassembly::assembly_layout(data, start, end, &handles)
     }
 
-    /// Feature lines of a Civil 3D corridor per baseline, each grouped by
-    /// point code in the order of the corridor's code list.
+    /// Feature lines per baseline aligned to the corridor's point-code
+    /// catalog. Groups for codes the baseline does not use are empty.
+    /// Returns empty when the stored code association cannot be verified.
     pub fn corridor_baselines(&self) -> Vec<Vec<Vec<Vec<(f64, crate::types::Vector3)>>>> {
         if self.civil_kind() != Some(CivilKind::Corridor) {
             return Vec::new();
         }
         self.main_stream()
-            .map(|(data, start, end)| corridor::baselines(data, start, end))
+            .and_then(|(data, start, end)| corridor::aligned_baselines(data, start, end, || {
+                super::arch::decode::open_entity(self).ok()
+            }))
             .unwrap_or_default()
     }
 
-    /// The point codes a corridor draws feature lines for, in the order of
-    /// [`Self::corridor_baselines`]' groups; empty when the record is not
-    /// read.
+    /// The corridor-wide point-code catalog. A baseline can use a subset
+    /// of these codes. The catalog is empty when the record cannot be read.
     pub fn corridor_point_codes(&self) -> Vec<String> {
         if self.civil_kind() != Some(CivilKind::Corridor) {
             return Vec::new();
@@ -1826,9 +1833,8 @@ impl ArchEntityData {
         corridor::definition(data, start, end, &strings, &refs)
     }
 
-    /// Feature lines of a Civil 3D corridor grouped by point code, in the
-    /// order of the corridor's code list (the feature line styles its body
-    /// references follow the same order).
+    /// Feature-line groups of each Civil 3D corridor baseline, concatenated
+    /// in their stored order.
     pub fn corridor_feature_line_groups(&self) -> Vec<Vec<Vec<(f64, crate::types::Vector3)>>> {
         if self.civil_kind() != Some(CivilKind::Corridor) {
             return Vec::new();
