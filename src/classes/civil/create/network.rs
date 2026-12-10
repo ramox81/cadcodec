@@ -1374,7 +1374,7 @@ mod tests {
         assert_eq!(arch_entity(&back, s2).unwrap().structure_position(), Some(v(100.0, 20.0, 2.0)));
         // One part definition per size, keyed by it.
         let defs = back.named_objects_dictionary().and_then(|d| d.get(PART_DEFS)).unwrap();
-        let ObjectType::Dictionary(d) = back.objects.get(&defs).unwrap() else { panic!() };
+        let ObjectType::Dictionary(d) = &back.objects[&defs] else { panic!() };
         assert_eq!(d.len(), 2);
         assert_eq!(d.get(CORRUGATED_PIPE_12.key), Some(Handle::new(refs[4])));
         assert_eq!(object(&back, Handle::new(refs[4])).unwrap().decode().strings[7], "Inner Pipe Diameter");
@@ -1892,7 +1892,7 @@ mod tests {
         let path =
             std::env::temp_dir().join(format!("civil-part-values-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
-        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        let mut back = DwgReader::from_file(&path).unwrap().read().unwrap();
         let _ = std::fs::remove_file(&path);
         assert_eq!(
             arch_entity(&back, s1).unwrap().structure_position(),
@@ -1914,7 +1914,6 @@ mod tests {
         // A zero-change update after the roundtrip writes nothing.
         let s1 = Handle::new(s1.value());
         let before = bits_of(&back, s1);
-        let mut back = back;
         set_structure_values(
             &mut back,
             s1,

@@ -265,7 +265,7 @@ fn companion_node(doc: &CadDocument) -> Option<Handle> {
 /// A 32-digit hexadecimal name, unique per call.
 fn new_name(seed: u64) -> String {
     use std::hash::{BuildHasher, Hasher};
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let now = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let half = |salt: u64| {
         let mut h = std::collections::hash_map::RandomState::new().build_hasher();
         h.write_u128(now);
@@ -1449,7 +1449,8 @@ pub(super) fn add_intersection_curb_return(
 /// The site `alignment` lies on (the owner of its container), `None` for
 /// a siteless one.
 fn on_site(doc: &CadDocument, alignment: Handle) -> Option<Handle> {
-    super::site::site_container_of(doc, alignment).and_then(|c| object(doc, c).map(|o| o.owner))
+    let c = super::site::site_container_of(doc, alignment)?;
+    object(doc, c).map(|o| o.owner)
 }
 
 /// The class key of the superelevation type (2 superelevation).
@@ -3946,7 +3947,10 @@ mod subrow_update {
                 let Some(crate::entities::EntityType::Extended(x)) = d.get_entity(handle) else { continue };
                 let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { continue };
                 if let Some(bytes) = a.raw_dwg_data.as_deref() {
-                    std::fs::write(std::path::Path::new(&dir).join(format!("{tag}.bin")), bytes).ok();
+                    _ = std::fs::write(
+                        std::path::Path::new(&dir).join(format!("{tag}.bin")),
+                        bytes,
+                    );
                 }
             }
         }

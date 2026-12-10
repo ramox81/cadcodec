@@ -256,6 +256,12 @@ pub(super) struct NextIds {
     /// their records (see [`crate::classes::civil::LotLineAttachment`]).
     attachments: Vec<crate::classes::civil::LotLineAttachment>,
     attachment_next: i32,
+    /// The parcel numbering read, `(next manual, next automatic)` area
+    /// counters (none when written anew: 1 and one past the parcels).
+    counters: Option<(i32, i32)>,
+    /// The numbers of the site's parcels, the list the container keeps
+    /// after the counters (none when unknown: 1 to the number of parcels).
+    numbers: Vec<i32>,
 }
 
 /// The edge ids of `count` members: those the container gave its members,
@@ -780,7 +786,12 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
             distinct.sort_unstable();
             distinct.dedup();
             let p = if distinct.len() < parcels.len() { distinct.len() as i32 } else { p };
-            let tail = [if next.unstyled { 0 } else { next.styles.len() as i32 + 1 }, 1, p + 1].into_iter().chain([1; 10]).chain([p]).chain(slot_order(p as usize).into_iter().map(|i| i as i32 + 1));
+            // The counters and the parcels' numbers (measured: a parcel made
+            // with the automatic counter at 12 is listed as 12).
+            let (manual, auto) = next.counters.unwrap_or((1, p + 1));
+            let numbers: Vec<i32> = if next.numbers.len() == p as usize { next.numbers.clone() } else { (1..=p).collect() };
+            let listed = id_slot_order(&numbers).into_iter().map(|i| numbers[i]);
+            let tail = [if next.unstyled { 0 } else { next.styles.len() as i32 + 1 }, manual, auto].into_iter().chain([1; 10]).chain([p]).chain(listed);
             for v in tail.chain([0; 5]) {
                 w.write_bit_long(v);
             }
@@ -837,6 +848,35 @@ pub fn write_feature_style_root(doc: &mut CadDocument, handle: Handle, owner: Ha
     }, Body { refs, strings })
 }
 
+/// The numbering after parcels were numbered up to `last`: the parcels'
+/// numbers, and the automatic counter past the last one taken.
+fn count_parcels(next: &mut NextIds, owner: &[Option<(u64, i32)>], last: i32) {
+    let mut seen: Vec<(u64, i32)> = owner.iter().skip(1).flatten().copied().collect();
+    seen.sort_unstable();
+    seen.dedup();
+    next.numbers = seen.into_iter().map(|o| o.1).collect();
+    if let Some((manual, auto)) = next.counters {
+        next.counters = Some((manual, auto.max(last + 1)));
+    }
+}
+
+/// The numbers of `parcels` (each once: a union covers several faces).
+fn parcel_numbers(doc: &CadDocument, parcels: &[u64]) -> Vec<i32> {
+    let mut distinct: Vec<u64> = parcels.iter().copied().filter(|h| *h != 0).collect();
+    distinct.sort_unstable();
+    distinct.dedup();
+    distinct
+        .iter()
+        .filter_map(|h| match doc.get_entity(Handle::new(*h)) {
+            Some(EntityType::Extended(x)) => match &x.data {
+                ExtendedEntityData::Arch(a) => a.parcel_face().map(|f| f.0).or_else(|| a.parcel_entries().map(|(n, _)| n)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
 /// A site's container, the members it lists and the parcels of its faces
 /// (face 2 on), when the container is one this crate writes: writing it
 /// from what is read gives back its record.
@@ -867,7 +907,7 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
         // A node's half-edges: the segments of the runs it lies on.
         let degree = |id: i32| t.edges.iter().map(|e| e.windows(2).filter(|w| w[0].node != w[1].node && (w[0].node == id || w[1].node == id)).count()).sum::<usize>();
         let outside_entries = t.outside_entries.iter().map(|&(n, k)| (n, k, degree(n))).collect();
-        (t.edges, t.edge_flags, t.edge_ids, t.face_ids, NextIds { node: t.next_node, key: t.next_key, edited, outside, styles: Vec::new(), gradings: Vec::new(), unstyled: false, outside_entries, edge_ids: Vec::new(), next_edge: t.next_edge, attachments: t.attachments, attachment_next: t.attachment_next })
+        (t.edges, t.edge_flags, t.edge_ids, t.face_ids, NextIds { node: t.next_node, key: t.next_key, edited, outside, styles: Vec::new(), gradings: Vec::new(), unstyled: false, outside_entries, edge_ids: Vec::new(), next_edge: t.next_edge, attachments: t.attachments, attachment_next: t.attachment_next, counters: None, numbers: Vec::new() })
     };
     // The table's entries each keep a reference (elevation points and
     // attached lot lines alike), and an attached line's record two more
@@ -1004,7 +1044,12 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
             _ => return Err(refused()),
         }
     }
-    let bits_of = |doc: &CadDocument| object(doc, container).and_then(|o| o.main_stream().map(|(d, s, e)| (s..e).map(|i| d[i / 8] >> (7 - i % 8) & 1).collect::<Vec<u8>>()));
+    next.counters = o.parcel_counters();
+    next.numbers = parcel_numbers(doc, &parcels);
+    let bits_of = |doc: &CadDocument| {
+        let o = object(doc, container)?;
+        o.main_stream().map(|(d, s, e)| (s..e).map(|i| d[i / 8] >> (7 - i % 8) & 1).collect::<Vec<u8>>())
+    };
     let before = bits_of(doc);
     let rewritten = write_container(doc, container, site, &members, &parcels, style, next.clone());
     let faces = rewritten.as_ref().map_or(0, |a| a.faces.len());
@@ -1553,8 +1598,13 @@ const PARCEL_AREA_LABELS: [[i32; 3]; 2] = [[2, 0x0F00_C032, DEFAULT_STYLE_ID], [
 /// ```
 // ponytail: the 128 zero bits and the 7-bit run are the same in every
 // sample (WP03 to WP14); name them once a segment varies them.
-fn write_lot_line(doc: &mut CadDocument, common: EntityCommon, edge: i32, container: Handle, graphic: Option<Vec<u8>>) -> Result<Handle, DxfError> {
-    let mut common = common;
+fn write_lot_line(
+    doc: &mut CadDocument,
+    mut common: EntityCommon,
+    edge: i32,
+    container: Handle,
+    graphic: Option<Vec<u8>>,
+) -> Result<Handle, DxfError> {
     common.graphic_data = graphic;
     let refs = vec![soft_pointer(0), hard_pointer(container.value()), hard_pointer(container.value()), soft_pointer(0), hard_pointer(0)];
     let strings = vec!["AeccImpLotLine".to_string(), String::new(), String::new()];
@@ -1864,7 +1914,9 @@ fn join_site_with(doc: &mut CadDocument, site: Handle, line: EntityCommon, path:
     let before = earlier.len() + 1;
     let mut free: Vec<usize> = (1..faces).filter(|i| owner[*i].is_none()).collect();
     free.sort_by_key(|i| (*i < before, *i));
-    let mut number = earlier.iter().map(|e| e.1).max().unwrap_or(0);
+    // Measured: a new parcel takes the automatic counter (12 on a site set
+    // to 12), which then moves on.
+    let mut number = earlier.iter().map(|e| e.1).max().unwrap_or(0).max(next.counters.map_or(0, |c| c.1 - 1));
     let mut made = Vec::new();
     for i in free {
         let c = common(doc);
@@ -1872,6 +1924,7 @@ fn join_site_with(doc: &mut CadDocument, site: Handle, line: EntityCommon, path:
         owner[i] = Some((c.handle.value(), number));
         made.push((c, number, i as i32 + 1));
     }
+    count_parcels(&mut next, &owner, number);
     let parcels: Vec<u64> = owner[1.min(faces)..].iter().map(|o| o.map_or(0, |o| o.0)).collect();
     let new_id = *member_edge_ids(&next, members.len()).last().unwrap_or(&1);
     if let Some((angle, index)) = opts.attach {
@@ -1997,7 +2050,7 @@ fn join_groups(
     members: &[Member],
     parcels: &[u64],
     line_style: u64,
-    next: NextIds,
+    mut next: NextIds,
     arrangement: &Arrangement,
     group: &[usize],
     met: &[MemberKind],
@@ -2029,7 +2082,7 @@ fn join_groups(
         let slot = f.and_then(|f| owner.get_mut(group[f as usize - 1])).filter(|s| s.is_none()).ok_or_else(|| invalid("a parcel's label is in no face of its own"))?;
         *slot = Some((h, number));
     }
-    let mut number = earlier.iter().map(|e| e.1).max().unwrap_or(0);
+    let mut number = earlier.iter().map(|e| e.1).max().unwrap_or(0).max(next.counters.map_or(0, |c| c.1 - 1));
     let mut made: Vec<EntityCommon> = Vec::new();
     for i in 1..faces {
         if group[i] == i && owner[i].is_none() {
@@ -2039,6 +2092,7 @@ fn join_groups(
             made.push(c);
         }
     }
+    count_parcels(&mut next, &owner, number);
     let per_face: Vec<u64> = (1..faces).map(|i| owner[group[i]].map_or(0, |o| o.0)).collect();
     let new_id = *member_edge_ids(&next, members.len()).last().unwrap_or(&1);
     let arrangement = write_container(doc, container, site, members, &per_face, line_style, next)?;
@@ -2370,6 +2424,27 @@ pub fn add_lot_line_with(doc: &mut CadDocument, site: Handle, vertices: &[(Vecto
     add_lot_line_on(doc, site, vertices, closed, true, layer, None, opts, |doc, common, edge, container| write_lot_line(doc, common, edge, container, None))
 }
 
+/// Adds a lot line without vertices on `site`, on `layer`: the layout
+/// tools' Slide Line and Swing Line write one before their lines (measured:
+/// an empty edge with the next edge id, its record ahead of the lines').
+/// It makes no parcel and takes no part in the arrangement.
+pub fn add_empty_lot_line(doc: &mut CadDocument, site: Handle, layer: Option<&str>) -> Result<Handle, DxfError> {
+    let layer = layer.unwrap_or("0");
+    let layer_handle = doc.layers.get(layer).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?;
+    let line = EntityCommon {
+        handle: doc.allocate_handle(),
+        owner_handle: doc.header.model_space_block_handle,
+        layer: layer.into(),
+        layer_handle: Some(layer_handle),
+        ..EntityCommon::default()
+    };
+    let (container, mut members, parcels, line_style, next) = members_of(doc, site)?;
+    members.push(Member { handle: line.handle.value(), path: Vec::new(), elevations: Vec::new(), elevation_points: Vec::new(), kind: MemberKind::LotLine { closed: false }, ids: Vec::new(), read: None });
+    let edge = *member_edge_ids(&next, members.len()).last().unwrap_or(&1);
+    write_container(doc, container, site, &members, &parcels, line_style, next)?;
+    write_lot_line(doc, line, edge, container, None)
+}
+
 /// A site's alignments (their paths as pieces: start, end, bulge) and its
 /// parcels' outer rings (counterclockwise, not closed).
 pub(super) struct SiteGeometry {
@@ -2398,6 +2473,476 @@ pub(super) fn site_geometry(doc: &mut CadDocument, site: Handle) -> Result<SiteG
         faces.push((Handle::new(h), ring.into_iter().map(|p| Vector2::new(p.x, p.y)).collect()));
     }
     Ok(SiteGeometry { alignments, faces })
+}
+
+/// The Information of a parcel style: its name and description, who made
+/// and last changed it and when (UTC, seconds since 1970). Measured on the
+/// records the application writes: texts 0, 1, 2 and 4, and two 64-bit
+/// FILETIMEs near the head of the record (modified, then created).
+#[derive(Clone, Debug, PartialEq)]
+pub struct StyleInfo {
+    pub name: String,
+    pub description: String,
+    pub created_by: String,
+    pub modified_by: String,
+    pub created: Option<f64>,
+    pub modified: Option<f64>,
+}
+
+const FILETIME_UNIX: f64 = 11_644_473_600.0;
+
+/// The two FILETIMEs (modified, created) of a style record's fields: two
+/// 64-bit values 98 bits apart, both within 2000 to 2040 (measured on the
+/// application's parcel styles: modified, then a bit and a BL later
+/// created).
+// ponytail: found by value, a decoded field position when the style
+// record's head is read.
+fn style_times(bits: &[bool]) -> Vec<usize> {
+    let word = |k: usize| (0..64).fold(0u64, |v, i| v | (u64::from(bits[k + i]) << ((7 - i % 8) + 8 * (i / 8))));
+    let dated = |k: usize| k + 64 <= bits.len() && (125_910_000_000_000_000..138_530_000_000_000_000).contains(&word(k));
+    (0..bits.len().min(1200)).find(|&k| dated(k) && dated(k + 98)).map_or_else(Vec::new, |k| vec![k, k + 98])
+}
+
+/// The style records whose Information this file reads and writes: parcel
+/// styles and the marker styles a parcel style's section names (both open
+/// with their collection key, then the same Information strings and
+/// FILETIMEs).
+const INFO_STYLES: [&str; 2] = ["AECC_PARCEL_STYLE", "AECC_ROADWAYMARKER_STYLE"];
+
+/// The Information string a style's last modifier is in: the fourth in a
+/// marker style, the fifth in a parcel style (measured).
+fn modifier_index(o: &ArchObject) -> usize {
+    if o.dxf_name == "AECC_ROADWAYMARKER_STYLE" { 3 } else { 4 }
+}
+
+fn style_record(doc: &CadDocument, style: Handle) -> Option<(&ArchObject, Vec<bool>)> {
+    let o = object(doc, style).filter(|o| INFO_STYLES.contains(&o.dxf_name.as_str()))?;
+    let (data, start, end) = fields_of(o)?;
+    Some((o, (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect()))
+}
+
+/// A parcel style's (or a marker style's) Information (see [`StyleInfo`]).
+pub fn parcel_style_info(doc: &CadDocument, style: Handle) -> Option<StyleInfo> {
+    let (o, bits) = style_record(doc, style)?;
+    let t = o.decode().strings;
+    let at = |k: usize| {
+        let v = (0..64).fold(0u64, |v, i| v | (u64::from(bits[k + i]) << ((7 - i % 8) + 8 * (i / 8))));
+        v as f64 / 1e7 - FILETIME_UNIX
+    };
+    let times = style_times(&bits);
+    Some(StyleInfo {
+        name: t.first().cloned().unwrap_or_default(),
+        description: t.get(1).cloned().unwrap_or_default(),
+        created_by: t.get(2).cloned().unwrap_or_default(),
+        modified_by: t.get(modifier_index(o)).cloned().unwrap_or_default(),
+        modified: times.first().map(|k| at(*k)),
+        created: times.get(1).map(|k| at(*k)),
+    })
+}
+
+fn set_time(bits: &mut [bool], k: usize, secs: f64) {
+    let v = ((secs + FILETIME_UNIX) * 1e7).round() as u64;
+    for i in 0..64 {
+        bits[k + i] = v >> ((7 - i % 8) + 8 * (i / 8)) & 1 == 1;
+    }
+}
+
+/// Writes a parcel style's name and description, as the style's
+/// Information edits them: the last modifier becomes `user` at `now` (UTC
+/// seconds since 1970). A name another style of the collection has is
+/// refused.
+pub fn set_parcel_style_info(doc: &mut CadDocument, style: Handle, name: &str, description: &str, user: &str, now: f64) -> Result<(), DxfError> {
+    let (o, mut bits) = style_record(doc, style).ok_or_else(|| invalid("not a parcel style this crate writes"))?;
+    let collection = o.owner;
+    if name.trim().is_empty() {
+        return Err(invalid("a style needs a name"));
+    }
+    if collection_styles(doc, collection).iter().any(|s| s.1 != style && s.0.eq_ignore_ascii_case(name)) {
+        return Err(invalid("a style of that name exists"));
+    }
+    let mut strings = o.decode().strings;
+    let modifier = modifier_index(o);
+    let refs = refs_of(o).ok_or_else(|| invalid("parcel style references cannot be read"))?;
+    if strings.len() < 5 {
+        return Err(invalid("not a parcel style this crate writes"));
+    }
+    strings[0] = name.to_string();
+    strings[1] = description.to_string();
+    strings[modifier] = user.to_string();
+    if let Some(k) = style_times(&bits).first() {
+        set_time(&mut bits, *k, now);
+    }
+    rewrite_object(doc, style, |w| bits.iter().for_each(|b| w.write_bit(*b)), Body { refs, strings })?;
+    rename_node_child(doc, collection, style, name)
+}
+
+/// Adds a parcel style (or a marker style) `name` to the collection of the
+/// style `source`: a copy of it (its display, design and summary settings) with
+/// `description`, made by `created_by` and last changed by `user` at `now`
+/// (UTC seconds since 1970). Measured: Copy Current Selection names the
+/// copy "<name> [Copy]" and keeps the source's creator; Create New starts
+/// from the default style, made by the user, with no description.
+pub fn add_parcel_style(doc: &mut CadDocument, source: Handle, name: &str, description: &str, created_by: &str, user: &str, now: f64) -> Result<Handle, DxfError> {
+    let (o, mut bits) = style_record(doc, source).ok_or_else(|| invalid("not a parcel style this crate copies"))?;
+    let dxf = o.dxf_name.clone();
+    let collection = o.owner;
+    if name.trim().is_empty() {
+        return Err(invalid("a style needs a name"));
+    }
+    if collection_styles(doc, collection).iter().any(|s| s.0.eq_ignore_ascii_case(name)) {
+        return Err(invalid("a style of that name exists"));
+    }
+    let mut strings = o.decode().strings;
+    let modifier = modifier_index(o);
+    let refs = refs_of(o).ok_or_else(|| invalid("parcel style references cannot be read"))?;
+    let reactors = o.reactors.clone();
+    if strings.len() < 5 {
+        return Err(invalid("not a parcel style this crate copies"));
+    }
+    strings[0] = name.to_string();
+    strings[1] = description.to_string();
+    strings[2] = created_by.to_string();
+    strings[modifier] = user.to_string();
+    for k in style_times(&bits) {
+        set_time(&mut bits, k, now);
+    }
+    // The record opens with its key in the collection (BL): the copy takes
+    // the next key of the source's range.
+    let (data, start, end) = fields_of(o).ok_or_else(|| invalid("parcel style record cannot be read"))?;
+    let mut b = super::super::bits::Bits::new(data, start, end);
+    let src_id = b.bit_long().ok_or_else(|| invalid("parcel style record cannot be read"))? as u32;
+    let skip = b.pos - start;
+    let node = read_node(doc, collection).ok_or_else(|| invalid("parcel style collection cannot be read"))?;
+    // A marker style's key is a text id (high bit set): the copy keeps
+    // the bit, or the application does not list it (measured).
+    let range = src_id & 0xFFFF_0000;
+    let id = node.children.iter().map(|c| c.0 as u32).filter(|k| *k & 0xFFFF_0000 == range).max().unwrap_or(src_id) + 1;
+    let handle = doc.allocate_handle();
+    put_object(doc, &dxf, handle, collection, reactors, |w| {
+        w.write_bit_long(id as i32);
+        bits[skip..].iter().for_each(|b| w.write_bit(*b));
+    }, Body { refs, strings })?;
+    add_node_child(doc, collection, id as i32, handle, name)?;
+    Ok(handle)
+}
+
+/// Names the parcel `parcel` (Renumber/Rename Parcels, Rename): the name
+/// the record keeps in its third text (measured: "LOT-005" written as
+/// `AeccImpFace, "", "LOT-005", ""`). `None` gives the parcel back its
+/// style's name template. The description stays.
+pub fn set_parcel_name(doc: &mut CadDocument, parcel: Handle, name: Option<&str>) -> Result<(), DxfError> {
+    let mut p = parcel_properties(doc, parcel).ok_or_else(|| invalid("not a parcel this crate writes"))?;
+    p.name = name.map(str::to_string);
+    set_parcel_properties(doc, parcel, &p)
+}
+
+/// A parcel's Information properties (the Properties palette's
+/// Information rows): its style and area label style (its fourth and
+/// fifth references), its own name (`None` while its style's name
+/// template names it), its description, whether its area label is pinned
+/// and whether it shows tooltips.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParcelProperties {
+    pub style: Handle,
+    pub area_label_style: Handle,
+    pub name: Option<String>,
+    pub description: String,
+    pub pinned: bool,
+    pub show_tooltips: bool,
+}
+
+/// The class head word (the sixth long) bit that shows tooltips
+/// (measured: ShowToolTip false writes 0x10025F04 as 0x00025F04).
+const SHOW_TOOLTIPS: i32 = 0x1000_0000;
+
+/// The Information properties of `parcel`; `None` for a record that is
+/// not a parcel this crate reads.
+pub fn parcel_properties(doc: &CadDocument, parcel: Handle) -> Option<ParcelProperties> {
+    let a = super::network::arch_entity(doc, parcel).filter(|a| a.dxf_name == "AECC_PARCEL" && a.parcel_site().is_some())?;
+    let (data, start, end) = a.main_stream()?;
+    let at = crate::classes::civil::parcel_fields_offset(data, start, end)?;
+    let mut b = crate::classes::civil::bits::Bits::new(data, start, end);
+    b.pos = at;
+    b.bit_long()?;
+    for _ in 0..6 {
+        b.bit_double()?;
+    }
+    let word = b.bit_long()?;
+    let mut strings = a.decode().strings;
+    (strings.first().map(String::as_str) == Some("AeccImpFace") && strings.len() >= 3).then_some(())?;
+    if a.parcel_has_address() {
+        strings.pop();
+    }
+    let refs = a.typed_handles();
+    let (name, description) = if strings.len() >= 4 { (Some(strings[2].clone()), strings[3].clone()) } else { (None, strings.get(2).cloned().unwrap_or_default()) };
+    let mut h = crate::classes::civil::bits::Bits::new(data, start, end);
+    for _ in 0..5 {
+        h.bit_long()?;
+    }
+    let head = h.bit_long()?;
+    Some(ParcelProperties {
+        style: Handle::new(refs.get(3).map_or(0, |r| r.0)),
+        area_label_style: Handle::new(refs.get(4).map_or(0, |r| r.0)),
+        name: name.filter(|n| !n.is_empty()),
+        description,
+        pinned: word & 0x80 != 0,
+        show_tooltips: head & SHOW_TOOLTIPS != 0,
+    })
+}
+
+/// Writes `parcel`'s Information properties. Measured: an own name keeps
+/// `AeccImpFace, "", name, description`, a templated name
+/// `AeccImpFace, "", description` (the address after them); pinning the
+/// area label writes the label location into the 3BD before it and adds
+/// 0x80 to the word after it; an own name adds 0x20 to that word (80
+/// templated, 112 named).
+pub fn set_parcel_properties(doc: &mut CadDocument, parcel: Handle, p: &ParcelProperties) -> Result<(), DxfError> {
+    let refused = || invalid("not a parcel this crate writes");
+    parcel_properties(doc, parcel).ok_or_else(refused)?;
+    let address = parcel_info(doc, parcel).and_then(|i| i.address);
+    let a = super::network::arch_entity(doc, parcel).ok_or_else(refused)?;
+    let (data, start, end) = a.main_stream().ok_or_else(refused)?;
+    let at = crate::classes::civil::parcel_fields_offset(data, start, end).ok_or_else(refused)?;
+    let mut b = crate::classes::civil::bits::Bits::new(data, start, end);
+    b.pos = at;
+    let number = b.bit_long().ok_or_else(refused)?;
+    for _ in 0..3 {
+        b.bit_double().ok_or_else(refused)?;
+    }
+    let label = [b.bit_double().ok_or_else(refused)?, b.bit_double().ok_or_else(refused)?, b.bit_double().ok_or_else(refused)?];
+    let word = b.bit_long().ok_or_else(refused)?;
+    let rest = b.pos;
+    // ponytail: unpinning writes 0, 0, 0 (the never-pinned form); the
+    // application's own unpin was not captured.
+    let pinned = if p.pinned { label } else { [0.0; 3] };
+    let word = if p.pinned { word | 0x80 } else { word & !0x80 };
+    let named = p.name.as_deref().is_some_and(|n| !n.is_empty());
+    let word = if named { word | 0x20 } else { word & !0x20 };
+    let mut strings = vec!["AeccImpFace".to_string(), String::new()];
+    strings.extend(p.name.clone().filter(|n| !n.is_empty()));
+    strings.push(p.description.clone());
+    strings.extend(address);
+    let mut refs: Vec<Ref> = a.typed_handles().into_iter().map(super::network::typed).collect();
+    if refs.len() < 5 {
+        return Err(refused());
+    }
+    refs[3].1 = p.style.value();
+    refs[4].1 = p.area_label_style.value();
+    let dxf = a.dxf_name.clone();
+    let common = doc.get_entity(parcel).ok_or_else(refused)?.common().clone();
+    // The class head's word after its six longs and a bit is the own
+    // name's text id (measured: 0x80000B0A while named "PNAME", 0 once the
+    // template names it again).
+    let mut h = crate::classes::civil::bits::Bits::new(data, start, end);
+    for _ in 0..5 {
+        h.bit_long().ok_or_else(refused)?;
+    }
+    let head_at = h.pos;
+    let head_word = h.bit_long().ok_or_else(refused)?;
+    let head_end = h.pos;
+    let head_word = if p.show_tooltips { head_word | SHOW_TOOLTIPS } else { head_word & !SHOW_TOOLTIPS };
+    h.bit().ok_or_else(refused)?;
+    let id_at = h.pos;
+    let old_id = h.bit_long().ok_or_else(refused)?;
+    let id_end = h.pos;
+    let id = match &p.name {
+        Some(n) if !n.is_empty() && old_id != 0 => old_id,
+        Some(n) if !n.is_empty() => next_parcel_name_id(doc),
+        _ => 0,
+    };
+    let bit = |p: usize| data[p / 8] >> (7 - p % 8) & 1 == 1;
+    let lead: Vec<bool> = (start..head_at).map(bit).collect();
+    let flag: Vec<bool> = (head_end..id_at).map(bit).collect();
+    let head: Vec<bool> = (id_end..at).map(bit).collect();
+    let tail: Vec<bool> = (rest..end).map(bit).collect();
+    put_entity(doc, &dxf, common, |w| {
+        lead.iter().for_each(|b| w.write_bit(*b));
+        w.write_bit_long(head_word);
+        flag.iter().for_each(|b| w.write_bit(*b));
+        w.write_bit_long(id);
+        head.iter().for_each(|b| w.write_bit(*b));
+        w.write_bit_long(number);
+        pinned.iter().chain(label.iter()).for_each(|v| w.write_bit_double(*v));
+        w.write_bit_long(word);
+        tail.iter().for_each(|b| w.write_bit(*b));
+    }, Body { refs, strings })
+    .map(|_| ())
+}
+
+/// A text id for a parcel's own name: past every other parcel's (the
+/// application numbers them from its session's text table; any unused id
+/// reads).
+fn next_parcel_name_id(doc: &CadDocument) -> i32 {
+    let used = doc
+        .entities()
+        .filter_map(|e| match e {
+            EntityType::Extended(x) => match &x.data {
+                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PARCEL" => {
+                    let (data, start, end) = a.main_stream()?;
+                    let mut b = crate::classes::civil::bits::Bits::new(data, start, end);
+                    for _ in 0..6 {
+                        b.bit_long()?;
+                    }
+                    b.bit()?;
+                    b.bit_long()
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .filter(|id| *id as u32 & 0x8000_0000 != 0)
+        .map(|id| id as u32 & 0x7FFF_FFFF)
+        .max()
+        .unwrap_or(0x100);
+    (0x8000_0000u32 | (used + 1)) as i32
+}
+
+/// A parcel's Address and Tax ID keys (measured: the API's `Address` and
+/// `TaxId`; a parcel without them has neither key).
+const KEY_PARCEL_TAX_ID: u32 = 0x0100_800F;
+const KEY_PARCEL_ADDRESS: u32 = 0x0400_8004;
+/// The order the parcel's keys take (measured: 0x0D00800A, the Tax ID,
+/// 0x02008022, the address, 0x0200800B).
+const PARCEL_KEY_ORDER: [u32; 5] = [0x0D00_800A, KEY_PARCEL_TAX_ID, 0x0200_8022, KEY_PARCEL_ADDRESS, 0x0200_800B];
+
+/// A parcel's Address (its last text, while its address key is there) and
+/// Tax ID.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ParcelInfo {
+    pub address: Option<String>,
+    pub tax_id: Option<i32>,
+}
+
+/// The Address and Tax ID of `parcel`; `None` for a record that is not a
+/// parcel this crate reads.
+pub fn parcel_info(doc: &CadDocument, parcel: Handle) -> Option<ParcelInfo> {
+    use crate::classes::civil::alignment::KeyValue;
+    let a = super::network::arch_entity(doc, parcel).filter(|a| a.dxf_name == "AECC_PARCEL" && a.parcel_site().is_some())?;
+    let (data, start, end) = a.main_stream()?;
+    let (_, keys, _) = site_keys(data, start, end)?;
+    let has = |k: u32| keys.iter().find(|e| e.0 == k).map(|e| &e.1);
+    Some(ParcelInfo {
+        address: has(KEY_PARCEL_ADDRESS).and_then(|_| a.decode().strings.last().cloned()),
+        tax_id: match has(KEY_PARCEL_TAX_ID) {
+            Some(KeyValue::Long(v)) => Some(*v),
+            _ => None,
+        },
+    })
+}
+
+/// Writes `parcel`'s Address and Tax ID (as the API's `Address` and `TaxId`
+/// write them): each key is added where it is missing, the address text
+/// after the parcel's own texts.
+pub fn set_parcel_info(doc: &mut CadDocument, parcel: Handle, address: &str, tax_id: i32) -> Result<(), DxfError> {
+    use crate::classes::civil::alignment::KeyValue;
+    let refused = || invalid("not a parcel this crate writes");
+    let before = parcel_info(doc, parcel).ok_or_else(refused)?;
+    let a = super::network::arch_entity(doc, parcel).ok_or_else(refused)?;
+    let (data, start, end) = a.main_stream().ok_or_else(refused)?;
+    let (at, keys, after) = site_keys(data, start, end).ok_or_else(refused)?;
+    let run = |from: usize, to: usize| (from..to).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect::<Vec<bool>>();
+    let encode = |keys: &[(u32, KeyValue)]| {
+        use crate::io::dwg::dwg_stream_writers::merged_writer::DwgMergedWriter;
+        let mut w = DwgMergedWriter::new(crate::io::dwg::DwgVersion::AC24, crate::types::DxfVersion::AC1032);
+        for (k, v) in keys {
+            super::super::labels::write_key(&mut w, *k, v);
+        }
+        let bytes = w.main().to_bytes_snapshot();
+        (0..w.main().position_in_bits() as usize).map(|i| bytes[i / 8] >> (7 - i % 8) & 1 == 1).collect::<Vec<bool>>()
+    };
+    (encode(&keys) == run(at, after)).then_some(()).ok_or_else(|| invalid("the parcel's keys do not re-encode bit for bit"))?;
+    let mut edited: Vec<(u32, KeyValue)> = keys.into_iter().filter(|k| k.0 != KEY_PARCEL_TAX_ID && k.0 != KEY_PARCEL_ADDRESS).collect();
+    for (key, value) in [(KEY_PARCEL_TAX_ID, KeyValue::Long(tax_id)), (KEY_PARCEL_ADDRESS, KeyValue::None)] {
+        let rank = |k: u32| PARCEL_KEY_ORDER.iter().position(|o| *o == k);
+        let mine = rank(key).unwrap_or(usize::MAX);
+        let at = edited.iter().position(|e| rank(e.0).is_some_and(|r| r > mine)).unwrap_or(edited.len());
+        edited.insert(at, (key, value));
+    }
+    (edited.len() < 256).then_some(()).ok_or_else(refused)?;
+    // The key count is the head's last 8 bits.
+    let mut bits = run(start, at - 8);
+    bits.extend((0..8).rev().map(|i| edited.len() >> i & 1 == 1));
+    bits.extend(encode(&edited));
+    bits.extend(run(after, end));
+    let mut strings = a.decode().strings;
+    if before.address.is_some() {
+        strings.pop();
+    }
+    strings.push(address.to_string());
+    let refs: Vec<Ref> = a.typed_handles().into_iter().map(super::network::typed).collect();
+    let dxf = a.dxf_name.clone();
+    let common = doc.get_entity(parcel).ok_or_else(refused)?.common().clone();
+    put_entity(doc, &dxf, common, |w| bits.iter().for_each(|b| w.write_bit(*b)), Body { refs, strings }).map(|_| ())
+}
+
+/// Renumbers the parcels `order` of `site` from `start` by `increment`, as
+/// the Renumber/Rename tool does along its path: a parcel taking a number
+/// another parcel of the site has gives that one its old number (measured:
+/// 50 renumbered to 51 left 51's parcel 50).
+/// The site's counters (measured on four parcels 1 to 4, next automatic 5):
+/// a next manual number of 1 stays 1 and leaves the automatic one (10, 11
+/// from 10; 20, 21 from 20; 1 onto a number in use). Any other next manual
+/// number becomes the one after the last given (50 → 54 for all four from
+/// 50, 50 → 61 for one from 60), and the next automatic number goes back
+/// one when the number below it is no longer used (5 → 4 when parcel 4 was
+/// renumbered, alone or with others; 5 when parcel 1 was).
+/// Parcel unions are not renumbered.
+pub fn renumber_parcels(doc: &mut CadDocument, site: Handle, order: &[Handle], start: i32, increment: i32) -> Result<(), DxfError> {
+    let (container, members, parcels, line_style, mut next) = members_of(doc, site)?;
+    struct P {
+        h: u64,
+        number: i32,
+        face: i32,
+        label: Vector2,
+        style: u64,
+        label_style: u64,
+        common: EntityCommon,
+    }
+    let mut info: Vec<P> = Vec::new();
+    for h in parcels.iter().copied().filter(|h| *h != 0) {
+        if info.iter().any(|p| p.h == h) {
+            continue;
+        }
+        let Some(EntityType::Extended(x)) = doc.get_entity(Handle::new(h)) else { return Err(invalid("a parcel of the site cannot be read")) };
+        let ExtendedEntityData::Arch(a) = &x.data else { return Err(invalid("a parcel of the site cannot be read")) };
+        let Some(((number, face), label)) = a.parcel_face().zip(a.parcel_label()) else {
+            if order.iter().any(|o| o.value() == h) {
+                return Err(invalid("a parcel union is not renumbered"));
+            }
+            continue;
+        };
+        let refs = a.typed_handles();
+        info.push(P { h, number, face, label, style: refs.get(3).map_or(0, |r| r.0), label_style: refs.get(4).map_or(0, |r| r.0), common: x.common.clone() });
+    }
+    let mut numbers: Vec<(u64, i32)> = info.iter().map(|p| (p.h, p.number)).collect();
+    let mut n = start;
+    for h in order {
+        let at = numbers.iter().position(|x| x.0 == h.value()).ok_or_else(|| invalid("not a parcel of the site"))?;
+        let old = numbers[at].1;
+        if let Some(o) = numbers.iter().position(|x| x.1 == n && x.0 != h.value()) {
+            numbers[o].1 = old;
+        }
+        numbers[at].1 = n;
+        n += increment;
+    }
+    let (manual, auto) = next.counters.unwrap_or((1, info.len() as i32 + 1));
+    if manual != 1 {
+        let freed = |k: i32| info.iter().any(|p| p.number == k) && !numbers.iter().any(|x| x.1 == k);
+        next.counters = Some((n, if freed(auto - 1) { auto - 1 } else { auto }));
+    }
+    let mut sorted = numbers.clone();
+    sorted.sort_unstable();
+    next.numbers = sorted.iter().map(|x| x.1).collect();
+    let arrangement = write_container(doc, container, site, &members, &parcels, line_style, next)?;
+    for p in info {
+        let number = numbers.iter().find(|x| x.0 == p.h).map_or(p.number, |x| x.1);
+        if number == p.number {
+            continue;
+        }
+        let f = arrangement.face_number(p.face).ok_or_else(|| invalid("a parcel's face is not in the site"))? as usize;
+        write_parcel(doc, p.common, site, number, arrangement.face_ids[f - 1], &arrangement.faces[f - 1].outline(), p.label, p.style, p.label_style)?;
+    }
+    Ok(())
 }
 
 /// The styles a parcel create form offers and the ones it starts on.
@@ -2451,7 +2996,12 @@ pub fn parcel_style_choices(doc: &CadDocument, command: &str) -> ParcelStyleChoi
     let mut out = ParcelStyleChoices::default();
     let tree = root_node(doc, KEY_STYLES).and_then(|n| read_node(doc, n));
     if let Some(head) = tree.as_ref().and_then(|t| t.children.iter().find(|c| c.0 == KEY_PARCEL_STYLES)) {
-        out.parcel_styles = collection_styles(doc, Handle::new(head.1));
+        // The collection also holds tree nodes of its own; only its style
+        // records are styles to pick.
+        out.parcel_styles = collection_styles(doc, Handle::new(head.1))
+            .into_iter()
+            .filter(|s| object(doc, s.1).is_some_and(|o| o.dxf_name == "AECC_PARCEL_STYLE"))
+            .collect();
     }
     let labels = tree.as_ref().and_then(|t| t.children.iter().find(|c| c.0 == super::labels::KEY_LABELS)).and_then(|c| read_node(doc, Handle::new(c.1)));
     if let Some(root) = labels.and_then(|l| l.children.iter().find(|c| c.0 == KEY_PARCEL_STYLES).map(|c| c.1)).and_then(|h| read_node(doc, Handle::new(h))) {
@@ -2528,6 +3078,130 @@ fn rewrite_site_record(doc: &mut CadDocument, handle: Handle, edit: impl FnOnce(
     let bits: Vec<bool> = (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
     let refs: Vec<Ref> = a.typed_handles().into_iter().map(super::network::typed).collect();
     put_entity(doc, &dxf, common, |w| bits.iter().for_each(|b| w.write_bit(*b)), Body { refs, strings })?;
+    Ok(())
+}
+
+/// The record keys of a site's settings (see [`SiteSettings`]).
+const KEY_SITE_DISPLAY: u32 = 0x0D00_800A;
+const KEY_SITE_TESSELLATION: u32 = 0x0200_8022;
+const KEY_SITE_ELEVATION: u32 = 0x0200_800B;
+
+/// A site's settings (its Site Properties): how its members show in 3D,
+/// the tessellation of its curves, the layers of its construction
+/// geometry and its parcel numbering. Measured on sites the application
+/// made: the record keys 0x0D00800A (BL, 1 to flatten), 0x0200800B (BD
+/// elevation) and 0x02008022 (BD mid-ordinate distance); the record's
+/// first three references are the spiral, arc and line layers; the
+/// counters sit in the container (see
+/// [`crate::classes::civil::ArchObject::parcel_counters`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SiteSettings {
+    /// Flatten to `elevation` (else the members keep their elevations).
+    pub flatten: bool,
+    pub elevation: f64,
+    /// Curve tessellation: the mid-ordinate distance.
+    pub tessellation: f64,
+    pub line_layer: Handle,
+    pub arc_layer: Handle,
+    pub spiral_layer: Handle,
+    pub next_manual: i32,
+    pub next_auto: i32,
+}
+
+/// The site record's keys: where they start (after their count), the
+/// keys, and where they end.
+fn site_keys(data: &[u8], start: usize, end: usize) -> Option<(usize, Vec<(u32, crate::classes::civil::alignment::KeyValue)>, usize)> {
+    let mut b = crate::classes::civil::bits::Bits::new(data, start, end);
+    for _ in 0..6 {
+        b.bit_long()?;
+    }
+    b.bit()?;
+    b.bit_long()?;
+    b.bits_value(3)?;
+    let n = b.bits_value(8)?;
+    let at = b.pos;
+    let keys = (0..n).map(|_| crate::classes::civil::alignment::read_key(&mut b)).collect::<Option<Vec<_>>>()?;
+    Some((at, keys, b.pos))
+}
+
+/// The settings of `site` (see [`SiteSettings`]); `None` for a record
+/// that is not a site or does not read.
+pub fn site_settings(doc: &CadDocument, site: Handle) -> Option<SiteSettings> {
+    use crate::classes::civil::alignment::KeyValue;
+    let a = super::network::arch_entity(doc, site).filter(|a| a.dxf_name == "AECC_PARCEL" && a.parcel_site().is_none())?;
+    let (data, start, end) = a.main_stream()?;
+    let (_, keys, _) = site_keys(data, start, end)?;
+    let key = |k: u32| keys.iter().find(|e| e.0 == k).map(|e| &e.1);
+    let refs = a.typed_handles();
+    let layer = |i: usize| Handle::new(refs.get(i).map_or(0, |r| r.0));
+    let counters = object(doc, Handle::new(refs.get(5)?.0)).and_then(|o| o.parcel_counters()).unwrap_or((1, 1));
+    Some(SiteSettings {
+        flatten: matches!(key(KEY_SITE_DISPLAY), Some(KeyValue::Long(v)) if *v != 0),
+        elevation: match key(KEY_SITE_ELEVATION) { Some(KeyValue::Double(v)) => *v, _ => 0.0 },
+        tessellation: match key(KEY_SITE_TESSELLATION) { Some(KeyValue::Double(v)) => *v, _ => 0.1 },
+        spiral_layer: layer(0),
+        arc_layer: layer(1),
+        line_layer: layer(2),
+        next_manual: counters.0,
+        next_auto: counters.1,
+    })
+}
+
+/// Sets `site`'s settings (see [`SiteSettings`]): the record's keys and
+/// layer references, and (when they change) the counters in its
+/// container. The record qualifies first (it re-encodes bit for bit, its
+/// keys included), so a refusal leaves the drawing as it was.
+pub fn set_site_settings(doc: &mut CadDocument, site: Handle, settings: &SiteSettings) -> Result<(), DxfError> {
+    use crate::classes::civil::alignment::KeyValue;
+    if !settings.elevation.is_finite() || !(settings.tessellation > 0.0) || settings.next_manual < 1 || settings.next_auto < 1 {
+        return Err(invalid("the elevation must be finite, the tessellation positive and the counters from 1"));
+    }
+    let before = site_settings(doc, site).ok_or_else(|| invalid("the record is not a site this crate reads"))?;
+    qualifies_site_record(doc, site)?;
+    let refused = || invalid("the site's record is not one this crate writes");
+    let a = super::network::arch_entity(doc, site).ok_or_else(refused)?;
+    let (data, start, end) = a.main_stream().ok_or_else(refused)?;
+    let (at, keys, after) = site_keys(data, start, end).ok_or_else(refused)?;
+    let run = |from: usize, to: usize| (from..to).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect::<Vec<bool>>();
+    let (head, tail) = (run(start, at), run(after, end));
+    let encode = |keys: &[(u32, KeyValue)]| {
+        use crate::io::dwg::dwg_stream_writers::merged_writer::DwgMergedWriter;
+        let mut w = DwgMergedWriter::new(crate::io::dwg::DwgVersion::AC24, crate::types::DxfVersion::AC1032);
+        for (k, v) in keys {
+            super::super::labels::write_key(&mut w, *k, v);
+        }
+        let bytes = w.main().to_bytes_snapshot();
+        (0..w.main().position_in_bits() as usize).map(|i| bytes[i / 8] >> (7 - i % 8) & 1 == 1).collect::<Vec<bool>>()
+    };
+    // The keys as read must encode as they are.
+    (encode(&keys) == run(at, after)).then_some(()).ok_or_else(|| invalid("the site's keys do not re-encode bit for bit"))?;
+    let edited: Vec<(u32, KeyValue)> = keys
+        .into_iter()
+        .map(|(k, v)| match k {
+            KEY_SITE_DISPLAY => (k, KeyValue::Long(i32::from(settings.flatten))),
+            KEY_SITE_ELEVATION => (k, KeyValue::Double(settings.elevation)),
+            KEY_SITE_TESSELLATION => (k, KeyValue::Double(settings.tessellation)),
+            _ => (k, v),
+        })
+        .collect();
+    let mut bits = head;
+    bits.extend(encode(&edited));
+    bits.extend(tail);
+    let mut refs: Vec<Ref> = a.typed_handles().into_iter().map(super::network::typed).collect();
+    for (i, layer) in [settings.spiral_layer, settings.arc_layer, settings.line_layer].into_iter().enumerate() {
+        if let Some(r) = refs.get_mut(i) {
+            *r = hard_pointer(layer.value());
+        }
+    }
+    let strings = a.decode().strings;
+    let dxf = a.dxf_name.clone();
+    let common = doc.get_entity(site).ok_or_else(refused)?.common().clone();
+    put_entity(doc, &dxf, common, |w| bits.iter().for_each(|b| w.write_bit(*b)), Body { refs, strings })?;
+    if (before.next_manual, before.next_auto) != (settings.next_manual, settings.next_auto) {
+        let (container, members, parcels, style, mut next) = members_of(doc, site)?;
+        next.counters = Some((settings.next_manual, settings.next_auto));
+        write_container(doc, container, site, &members, &parcels, style, next)?;
+    }
     Ok(())
 }
 
@@ -2809,11 +3483,10 @@ mod tests {
         let mut doc = drawing();
         let site = add_site(&mut doc, "Site 1", "").unwrap();
         set_site_name(&mut doc, site, "Renamed").unwrap();
-        let back = round_trip(&doc, "rename");
+        let mut back = round_trip(&doc, "rename");
         assert_eq!(arch(&back, site).face_name(), Some(("Renamed".into(), String::new())));
         let (_, list) = node_of(&back);
         assert_eq!(list.sites.iter().find(|s| s.1 == site.value()).unwrap().2, "Renamed");
-        let mut back = back;
         set_site_name(&mut back, site, "Again").unwrap();
         assert_eq!(arch(&back, site).face_name(), Some(("Again".into(), String::new())));
     }
@@ -3574,7 +4247,7 @@ mod tests {
         add_feature_line(&mut doc, s, "FL2", &[p(50.0, -20.0, 5.0), p(50.0, 70.0, 6.0)], None).unwrap();
         let path = std::env::temp_dir().join(format!("civil-parcel-faces-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
-        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        let mut back = DwgReader::from_file(&path).unwrap().read().unwrap();
         let _ = std::fs::remove_file(&path);
         // One parcel over the four parts, listed once per face in the
         // container; its label sits at the mean elevation of its outline
@@ -3598,8 +4271,14 @@ mod tests {
         assert!((label[2] - 2.75).abs() < 1e-9);
         // A lot line across it splits it along the line only; the line
         // takes the feature lines' elevations where it crosses them.
-        let mut back = back;
-        let (_, made) = add_lot_line(&mut back, s, &[(v(75.0, -10.0), 0.0), (v(75.0, 60.0), 0.0)], false, None).unwrap();
+        let (_, made) = add_lot_line(
+            &mut back,
+            s,
+            &[(v(75.0, -10.0), 0.0), (v(75.0, 60.0), 0.0)],
+            false,
+            None,
+        )
+        .unwrap();
         assert_eq!(made.len(), 1);
         let (_, left) = arch(&back, parcel).parcel_faces().unwrap();
         let (_, right) = arch(&back, made[0]).parcel_faces().unwrap();
@@ -3696,6 +4375,114 @@ mod tests {
         // The site still takes members; the alignment keeps its edge.
         assert!(add_lot_line(&mut back, s, &[w(200.0, 0.0), w(300.0, 0.0), w(300.0, 50.0)], true, None).is_ok());
         assert_eq!(object(&back, Handle::new(container)).unwrap().site_members()[0], a.value());
+    }
+
+    #[test]
+    fn site_settings_are_written_and_number_the_parcels() {
+        let w = |x: f64, y: f64| (Vector2::new(x, y), 0.0);
+        let mut doc = drawing();
+        let s = add_site(&mut doc, "Site 1", "").unwrap();
+        let mut st = super::site_settings(&doc, s).unwrap();
+        assert_eq!((st.flatten, st.elevation, st.tessellation, st.next_manual, st.next_auto), (false, 5.0, 0.1, 1, 1));
+        st.flatten = true;
+        st.elevation = 3.5;
+        st.tessellation = 0.25;
+        st.next_manual = 4;
+        st.next_auto = 21;
+        super::set_site_settings(&mut doc, s, &st).unwrap();
+        let (_, parcels) = add_lot_line(&mut doc, s, &[w(0.0, 0.0), w(100.0, 0.0), w(100.0, 100.0), w(0.0, 100.0)], true, None).unwrap();
+        let path = std::env::temp_dir().join(format!("civil-site-settings-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        let _ = std::fs::remove_file(&path);
+        let read = super::site_settings(&back, s).unwrap();
+        assert_eq!((read.flatten, read.elevation, read.tessellation, read.next_manual, read.next_auto), (true, 3.5, 0.25, 4, 22));
+        let number = match back.get_entity(parcels[0]) {
+            Some(EntityType::Extended(x)) => match &x.data {
+                ExtendedEntityData::Arch(a) => a.parcel_face().map(|f| f.0),
+                _ => None,
+            },
+            _ => None,
+        };
+        assert_eq!(number, Some(21));
+    }
+
+    #[test]
+    fn parcel_styles_copy_and_parcels_renumber() {
+        let w = |x: f64, y: f64| (Vector2::new(x, y), 0.0);
+        // The template's parcel styles: `drawing()`'s stand-in nodes are no
+        // style records to copy.
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let root = ensure_civil(&mut doc).unwrap();
+        crate::classes::civil::create::default_styles::ensure_site_styles(&mut doc).unwrap();
+        let sites = doc.allocate_handle();
+        write_site_node(&mut doc, sites, root, &SiteNode { sites: Vec::new(), own: vec![hard_pointer(0); 3] }).unwrap();
+        set_root_entry(&mut doc, KEY_SITES, sites).unwrap();
+        let s = add_site(&mut doc, "Site 1", "").unwrap();
+        let source = parcel_style_choices(&doc, "AeccCreateParcelFromObjects").parcel_styles[0].1;
+        let copy = super::add_parcel_style(&mut doc, source, "Copied", "d", "a", "b", 1_800_000_000.0).unwrap();
+        let info = super::parcel_style_info(&doc, copy).unwrap();
+        assert_eq!((info.name.as_str(), info.description.as_str(), info.created_by.as_str(), info.modified_by.as_str()), ("Copied", "d", "a", "b"));
+        assert!(parcel_style_choices(&doc, "AeccCreateParcelFromObjects").parcel_styles.iter().any(|p| p.1 == copy));
+        super::set_parcel_style_info(&mut doc, copy, "Renamed", "e", "c", 1_800_000_100.0).unwrap();
+        assert_eq!(super::parcel_style_info(&doc, copy).unwrap().name, "Renamed");
+        add_lot_line(&mut doc, s, &[w(0.0, 0.0), w(100.0, 0.0), w(100.0, 100.0), w(0.0, 100.0)], true, None).unwrap();
+        let (_, made) = add_lot_line(&mut doc, s, &[w(50.0, 0.0), w(50.0, 100.0)], false, None).unwrap();
+        let mut all: Vec<Handle> = doc.entities().filter_map(|e| match e {
+            EntityType::Extended(x) => match &x.data {
+                ExtendedEntityData::Arch(a) if a.parcel_face().is_some() && a.parcel_site() == Some(s.value()) => Some(x.common.handle),
+                _ => None,
+            },
+            _ => None,
+        }).collect();
+        all.retain(|h| !made.contains(h));
+        all.extend(made);
+        super::renumber_parcels(&mut doc, s, &all, 50, 1).unwrap();
+        let mut numbers: Vec<i32> = all.iter().filter_map(|h| match doc.get_entity(*h) {
+            Some(EntityType::Extended(x)) => match &x.data { ExtendedEntityData::Arch(a) => a.parcel_face().map(|f| f.0), _ => None },
+            _ => None,
+        }).collect();
+        numbers.sort_unstable();
+        assert_eq!(numbers, vec![50, 51]);
+        assert_eq!(super::site_settings(&doc, s).unwrap().next_manual, 1);
+    }
+
+    #[test]
+    fn parcel_properties_write_and_read_back() {
+        let w = |x: f64, y: f64| (Vector2::new(x, y), 0.0);
+        let mut doc = drawing();
+        let s = add_site(&mut doc, "Site 1", "").unwrap();
+        let (_, parcels) = add_lot_line(&mut doc, s, &[w(0.0, 0.0), w(100.0, 0.0), w(100.0, 100.0), w(0.0, 100.0)], true, None).unwrap();
+        let p = parcels[0];
+        let mut props = super::parcel_properties(&doc, p).unwrap();
+        assert!(props.name.is_none() && !props.pinned);
+        props.description = "D".into();
+        props.pinned = true;
+        super::set_parcel_properties(&mut doc, p, &props).unwrap();
+        let back = super::parcel_properties(&doc, p).unwrap();
+        assert_eq!((back.name.clone(), back.description.as_str(), back.pinned), (None, "D", true));
+        props.show_tooltips = !props.show_tooltips;
+        super::set_parcel_properties(&mut doc, p, &props).unwrap();
+        assert_eq!(super::parcel_properties(&doc, p).unwrap().show_tooltips, props.show_tooltips);
+        assert!(arch(&doc, p).parcel_face().is_some());
+        props.name = Some("N".into());
+        super::set_parcel_properties(&mut doc, p, &props).unwrap();
+        assert_eq!(arch(&doc, p).face_name(), Some(("N".into(), "D".into())));
+    }
+
+    #[test]
+    fn an_empty_lot_line_takes_an_edge_and_no_parcel() {
+        let w = |x: f64, y: f64| (Vector2::new(x, y), 0.0);
+        let mut doc = drawing();
+        let s = add_site(&mut doc, "Site 1", "").unwrap();
+        add_lot_line(&mut doc, s, &[w(0.0, 0.0), w(100.0, 0.0), w(100.0, 100.0), w(0.0, 100.0)], true, None).unwrap();
+        let empty = super::add_empty_lot_line(&mut doc, s, None).unwrap();
+        let (_, parcels) = add_lot_line(&mut doc, s, &[w(50.0, 0.0), w(50.0, 100.0)], false, None).unwrap();
+        assert_eq!(parcels.len(), 1);
+        let (_, members, _, _, _) = members_of(&mut doc, s).unwrap();
+        let m = members.iter().find(|m| m.handle == empty.value()).unwrap();
+        assert!(m.path.is_empty());
     }
 
     #[test]
@@ -3850,3 +4637,4 @@ mod tests {
         }
     }
 }
+
