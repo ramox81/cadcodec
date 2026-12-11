@@ -842,6 +842,7 @@ fn snap_round(segs: &[(P, P)]) -> Vec<Vec<P>> {
         }
     }
     let mut hot: HashSet<P> = segs.iter().flat_map(|(p, q)| [*p, *q]).collect();
+    #[expect(clippy::iter_over_hash_type, reason = "fills a set")]
     for (c, list) in &bins {
         for (ii, i) in list.iter().enumerate() {
             let (ai, bi) = bbox(segs[*i as usize], 0);
@@ -858,6 +859,7 @@ fn snap_round(segs: &[(P, P)]) -> Vec<Vec<P>> {
         }
     }
     let mut hot_bins: HashMap<(i64, i64), Vec<P>> = HashMap::default();
+    #[expect(clippy::iter_over_hash_type, reason = "the points of a segment are sorted below")]
     for h in hot {
         hot_bins.entry(cell(h)).or_default().push(h);
     }
@@ -1495,8 +1497,8 @@ mod tests {
         let welded = weld(source_segments(&sources), &sources);
         assert!(welded.iter().filter(|s| s.source == 0).all(|s| s.p != (500, 10) && s.q != (500, 10)));
         assert_eq!(welded.iter().filter(|s| s.source == 0).count(), 3);
-        assert!(merge(&sources, MergeKeep::Minimum).is_ok());
-        assert!(merge(&sources, MergeKeep::Last).is_ok());
+        merge(&sources, MergeKeep::Minimum).unwrap();
+        merge(&sources, MergeKeep::Last).unwrap();
     }
 
     /// Fewer than two surfaces, a surface given twice, or a handle that is
@@ -1507,9 +1509,9 @@ mod tests {
         let a = square(&mut doc, "A", (0.0, 0.0), (10.0, 10.0), |_, _| 1.0);
         let b = square(&mut doc, "B", (0.0, 0.0), (10.0, 10.0), |_, _| 2.0);
         let nothing = doc.allocate_handle();
-        assert!(add_tin_surface_merged(&mut doc, "M", &[a], MergeKeep::Minimum, None).is_err());
-        assert!(add_tin_surface_merged(&mut doc, "M", &[a, a], MergeKeep::Minimum, None).is_err());
-        assert!(add_tin_surface_merged(&mut doc, "M", &[a, nothing], MergeKeep::Minimum, None).is_err());
-        assert!(add_tin_surface_merged(&mut doc, "M", &[a, b], MergeKeep::Minimum, None).is_ok());
+        add_tin_surface_merged(&mut doc, "M", &[a], MergeKeep::Minimum, None).unwrap_err();
+        add_tin_surface_merged(&mut doc, "M", &[a, a], MergeKeep::Minimum, None).unwrap_err();
+        add_tin_surface_merged(&mut doc, "M", &[a, nothing], MergeKeep::Minimum, None).unwrap_err();
+        add_tin_surface_merged(&mut doc, "M", &[a, b], MergeKeep::Minimum, None).unwrap();
     }
 }

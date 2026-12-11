@@ -215,7 +215,7 @@ fn body_block(doc: &mut CadDocument, body: Option<crate::entities::acis::SatDocu
     br.block_entity_handle = start;
     br.block_end_handle = end;
     br.flags.anonymous = true;
-    doc.block_records.add(br).map_err(|_| invalid("cannot add the part body's block"))?;
+    doc.block_records.add(br).map_err(|e| invalid(&format!("cannot add the part body's block: {e}")))?;
     let mut marker = Block::new(&name, Vector3::ZERO);
     marker.common.handle = start;
     marker.common.owner_handle = record;
@@ -631,7 +631,7 @@ fn set_connectors(doc: &mut CadDocument, part: Handle, structure: bool, connecto
     let a = arch_entity(doc, part).ok_or_else(refused)?;
     let (data, start, end) = a.main_stream().ok_or_else(refused)?;
     let (at, after, count) = crate::classes::civil::network_connector_count(data, start, end, structure).ok_or_else(refused)?;
-    let count = usize::try_from(count).map_err(|_| refused())?;
+    let count = usize::try_from(count).map_err(|_out_of_range| refused())?;
     let mut refs: Vec<Ref> = a.typed_handles().into_iter().map(typed).collect();
     (refs.len() >= FIRST_CONNECTOR + count).then_some(()).ok_or_else(refused)?;
     refs.splice(FIRST_CONNECTOR..FIRST_CONNECTOR + count, connectors.iter().map(|h| hard_pointer(*h)));
@@ -1320,12 +1320,12 @@ mod tests {
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1032;
         let styles = with_parts_list(&mut doc);
-        assert!(add_pipe_network(&mut doc, "", None).is_err());
+        add_pipe_network(&mut doc, "", None).unwrap_err();
         let n = add_pipe_network(&mut doc, "NW1", None).unwrap();
         let s1 = add_structure(&mut doc, n, v(10.0, 20.0, 3.0), 0.5).unwrap();
         let s2 = add_structure(&mut doc, n, v(100.0, 20.0, 2.0), 0.0).unwrap();
         let p1 = add_pipe(&mut doc, n, v(10.0, 20.0, -2.0), v(100.0, 20.0, -3.0)).unwrap();
-        assert!(add_pipe(&mut doc, n, v(1.0, 1.0, 1.0), v(1.0, 1.0, 1.0)).is_err());
+        add_pipe(&mut doc, n, v(1.0, 1.0, 1.0), v(1.0, 1.0, 1.0)).unwrap_err();
         assert!(add_pipe(&mut doc, s1, v(0.0, 0.0, 0.0), v(1.0, 0.0, 0.0)).is_err(), "not a network");
         // Connections: one connector per connected end on the pipe (p1:
         // start, end — both meet a structure; p2: one — its far end stays
@@ -1395,8 +1395,8 @@ mod tests {
         let s = add_structure_of_family(&mut doc, n, "Concentric Cylindrical Structure", v(50.0, 0.0, 0.0), 0.0).unwrap();
         let t = add_structure_of_family(&mut doc, n, "Rectangular Junction Structure NF", v(100.0, 0.0, 0.0), 0.0).unwrap();
         let p = add_pipe_of_family(&mut doc, n, "PVC Pipe", v(50.0, 0.0, -4.0), v(100.0, 0.0, -4.5)).unwrap();
-        assert!(add_structure_of_family(&mut doc, n, "PVC Pipe", v(0.0, 0.0, 0.0), 0.0).is_err());
-        assert!(add_pipe_of_family(&mut doc, n, "Null Structure", v(0.0, 0.0, 0.0), v(1.0, 0.0, 0.0)).is_err());
+        add_structure_of_family(&mut doc, n, "PVC Pipe", v(0.0, 0.0, 0.0), 0.0).unwrap_err();
+        add_pipe_of_family(&mut doc, n, "Null Structure", v(0.0, 0.0, 0.0), v(1.0, 0.0, 0.0)).unwrap_err();
         connect_pipe(&mut doc, p, Some(s), Some(t)).unwrap();
         let path = std::env::temp_dir().join(format!("civil-families-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
@@ -1425,7 +1425,7 @@ mod tests {
         let sizes = network_pipe_sizes("Corrugated Metal Pipe");
         assert_eq!(sizes.len(), 25);
         assert!(network_pipe_sizes("Concrete Box Culvert").contains(&"36 x 24 inch Concrete Box Culvert"));
-        assert!(add_pipe_of_size(&mut doc, n, "13 inch Corrugated Metal Pipe", v(0.0, 0.0, 0.0), v(1.0, 0.0, 0.0)).is_err());
+        add_pipe_of_size(&mut doc, n, "13 inch Corrugated Metal Pipe", v(0.0, 0.0, 0.0), v(1.0, 0.0, 0.0)).unwrap_err();
         let p = add_pipe_of_size(&mut doc, n, "15 inch Corrugated Metal Pipe", v(0.0, 0.0, -5.0), v(100.0, 0.0, -6.0)).unwrap();
         let q = add_pipe_of_size(&mut doc, n, "15 inch Corrugated Metal Pipe", v(0.0, 20.0, -5.0), v(100.0, 20.0, -6.0)).unwrap();
         let path = std::env::temp_dir().join(format!("civil-pipe-sizes-{}.dwg", std::process::id()));

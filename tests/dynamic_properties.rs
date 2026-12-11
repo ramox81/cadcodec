@@ -126,9 +126,7 @@ fn lookup_descriptors_are_per_column_and_preserve_choices_and_custom_labels() {
     );
     for entity in doc.entities() {
         if let EntityType::Insert(i) = entity {
-            assert!(doc
-                .dynamic_block_properties(definition, Some(i.common.handle))
-                .is_ok());
+            doc.dynamic_block_properties(definition, Some(i.common.handle)).unwrap();
         }
     }
 }
@@ -349,6 +347,7 @@ fn lookup_and_axis_descriptors_survive_dwg_and_dxf_roundtrips() {
             .unwrap()
             .read()
             .unwrap();
+        #[expect(clippy::iter_over_hash_type, reason = "each entry is checked on its own")]
         for (handle, object) in &doc.objects {
             let ObjectType::DynamicBlock(object) = object else {
                 continue;

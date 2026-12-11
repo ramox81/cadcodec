@@ -570,7 +570,7 @@ fn is_object_context_name(name: &str) -> bool {
             | "ACDB_ANGDIMOBJECTCONTEXTDATA_CLASS"
             | "ACDB_DMDIMOBJECTCONTEXTDATA_CLASS"
             | "ACDB_RADIMOBJECTCONTEXTDATA_CLASS"
-            | "ACDB_RADIMLGOBJECTCONTEXTDATA_CLASS"
+            | "ACDB_RADIMLRGOBJECTCONTEXTDATA_CLASS" | "ACDB_RADIMLGOBJECTCONTEXTDATA_CLASS"
             | "ACDB_ORDDIMOBJECTCONTEXTDATA_CLASS"
             | "ACDB_MLEADEROBJECTCONTEXTDATA_CLASS"
             | "ACDB_MTEXTATTRIBUTEOBJECTCONTEXTDATA_CLASS"
@@ -5548,7 +5548,7 @@ impl<'a> SectionReader<'a> {
             | "ACDB_ANGDIMOBJECTCONTEXTDATA_CLASS"
             | "ACDB_DMDIMOBJECTCONTEXTDATA_CLASS"
             | "ACDB_RADIMOBJECTCONTEXTDATA_CLASS"
-            | "ACDB_RADIMLGOBJECTCONTEXTDATA_CLASS"
+            | "ACDB_RADIMLRGOBJECTCONTEXTDATA_CLASS" | "ACDB_RADIMLGOBJECTCONTEXTDATA_CLASS"
             | "ACDB_ORDDIMOBJECTCONTEXTDATA_CLASS" => {
                 let section = "AcDbDimensionObjectContextData";
                 // AutoCAD writes the block name (*Dn); older acadrust output a
@@ -5582,7 +5582,8 @@ impl<'a> SectionReader<'a> {
                     "ACDB_RADIMOBJECTCONTEXTDATA_CLASS" => DimSubtype::Radial {
                         first_arc_pt: fields.point3("AcDbRadialDimensionObjectContextData", 11),
                     },
-                    "ACDB_RADIMLGOBJECTCONTEXTDATA_CLASS" => DimSubtype::RadialLarge {
+                    "ACDB_RADIMLRGOBJECTCONTEXTDATA_CLASS" | "ACDB_RADIMLGOBJECTCONTEXTDATA_CLASS" => DimSubtype::RadialLarge {
+                        first_arc_pt: fields.point3("AcDbRadialDimensionObjectContextData", 11),
                         ovr_center: fields.point3("AcDbRadialDimensionLargeObjectContextData", 12),
                         jog_point: fields.point3("AcDbRadialDimensionLargeObjectContextData", 13),
                     },
@@ -7318,6 +7319,7 @@ impl<'a> SectionReader<'a> {
                 (block.handle, viewports)
             })
             .collect();
+        #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
         for object in document.objects.values_mut() {
             if let ObjectType::Layout(layout) = object {
                 if let Some(viewports) = viewport_handles_by_block.get(&layout.block_record) {
@@ -7342,6 +7344,7 @@ impl<'a> SectionReader<'a> {
         if !current_is_root {
             let mut best = Handle::NULL;
             let mut best_count = 0usize;
+            #[expect(clippy::iter_over_hash_type, reason = "a tie goes to the highest handle")]
             for (handle, object) in &document.objects {
                 if let crate::objects::ObjectType::Dictionary(dict) = object {
                     if dict.owner.is_null() {
@@ -10294,6 +10297,7 @@ impl<'a> SectionReader<'a> {
         let new_paper_handle = document.header.paper_space_block_handle;
 
         if old_model_handle != new_model_handle || old_paper_handle != new_paper_handle {
+            #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
             for (_, obj) in document.objects.iter_mut() {
                 if let ObjectType::Layout(layout) = obj {
                     if layout.block_record == old_model_handle {
@@ -15567,8 +15571,8 @@ impl<'a> SectionReader<'a> {
             let mut dim = DimensionLargeRadial::default();
             dim.base = base;
             dim.definition_point = dim.base.definition_point;
-            dim.jog_point = first.get_point().unwrap_or(Vector3::ZERO);
-            dim.override_center = second.get_point().unwrap_or(Vector3::ZERO);
+            dim.override_center = first.get_point().unwrap_or(Vector3::ZERO);
+            dim.jog_point = second.get_point().unwrap_or(Vector3::ZERO);
             dim.chord_point = third.get_point().unwrap_or(Vector3::ZERO);
             dim.jog_angle = first_value;
             Ok(Some(Dimension::LargeRadial(dim)))
@@ -15602,6 +15606,7 @@ impl<'a> SectionReader<'a> {
         let mut text_rotation = 0.0f64;
         let mut horizontal_direction = 0.0f64;
         let mut ext_line_rotation = 0.0f64;
+        let mut insertion_rotation = 0.0f64;
         let mut ordinate_is_x = true;
         // Missing group 42 preserves the computed measurement.
         let mut actual_measurement = None;
@@ -15686,6 +15691,12 @@ impl<'a> SectionReader<'a> {
                     // Extension-line (oblique) angle, degrees -> radians.
                     if let Some(v) = pair.as_double() {
                         ext_line_rotation = v.to_radians();
+                    }
+                }
+                54 => {
+                    // Insertion rotation of aligned/linear dimensions, degrees -> radians.
+                    if let Some(v) = pair.as_double() {
+                        insertion_rotation = v.to_radians();
                     }
                 }
                 53 => {
@@ -15886,6 +15897,7 @@ impl<'a> SectionReader<'a> {
             }
             dc.text_rotation = text_rotation;
             dc.horizontal_direction = horizontal_direction;
+            dc.insertion_rotation = insertion_rotation;
             if let Some(point) = insertion_point.get_point() {
                 dc.insertion_point = point;
             }
@@ -22443,11 +22455,7 @@ impl<'a> SectionReader<'a> {
         &mut self,
         version: crate::types::DxfVersion,
     ) -> Result<Option<SortEntitiesTable>> {
-        let mut set = SortEntitiesTable::new();
-        let mut entity_handle: Option<Handle> = None;
         let mut raw_dxf_codes = Vec::new();
-        let mut in_group = false;
-        let mut in_table = false;
 
         while let Some(pair) = self.reader.read_pair()? {
             if pair.code == 0 {
@@ -22455,39 +22463,9 @@ impl<'a> SectionReader<'a> {
                 break;
             }
             raw_dxf_codes.push((pair.code, pair.value_string.clone()));
-            match pair.code {
-                102 => in_group = pair.value_string.trim().starts_with('{'),
-                100 => in_table = pair.value_string.trim() == "AcDbSortentsTable",
-                // The owner dictionary precedes the subclass marker; the 330
-                // inside AcDbSortentsTable is the block record.
-                330 if !in_group && !in_table => {
-                    if let Ok(h) = u64::from_str_radix(pair.value_string.trim(), 16) {
-                        set.owner_handle = Handle::new(h);
-                    }
-                }
-                5 => {
-                    if let Ok(h) = u64::from_str_radix(&pair.value_string, 16) {
-                        if set.handle.is_null() {
-                            set.handle = Handle::new(h);
-                        } else if let Some(eh) = entity_handle.take() {
-                            set.add_entry(eh, Handle::new(h));
-                        }
-                    }
-                }
-                330 if in_table => {
-                    if let Ok(h) = u64::from_str_radix(&pair.value_string, 16) {
-                        set.block_owner_handle = Handle::new(h);
-                    }
-                }
-                331 => {
-                    if let Ok(h) = u64::from_str_radix(&pair.value_string, 16) {
-                        entity_handle = Some(Handle::new(h));
-                    }
-                }
-                _ => {}
-            }
         }
 
+        let mut set = SortEntitiesTable::from_dxf_codes(&raw_dxf_codes);
         set.raw_dxf_codes = Some(raw_dxf_codes);
         set.raw_dxf_version = Some(version);
         Ok(Some(set))

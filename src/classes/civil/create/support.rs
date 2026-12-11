@@ -310,7 +310,7 @@ pub(super) fn put_plain_object(
     put_record(doc, dxf, handle, owner, reactors, false, fields, body)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "one argument per field of the record it writes")]
 fn put_record(
     doc: &mut CadDocument,
     dxf: &str,
@@ -404,7 +404,7 @@ pub(super) fn put_entity(
         *slot = entity;
         return Ok(handle);
     }
-    doc.add_entity(entity).map_err(|_| invalid("civil entity was not added"))
+    doc.add_entity(entity).map_err(|e| invalid(&format!("civil entity was not added: {e}")))
 }
 
 /// The civil object at `handle`.

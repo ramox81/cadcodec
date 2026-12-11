@@ -924,7 +924,6 @@ impl SabWriter {
         buf.extend_from_slice(&z.to_le_bytes());
     }
 
-    #[allow(dead_code)]
     fn write_direction(buf: &mut Vec<u8>, x: f64, y: f64, z: f64) {
         buf.push(tags::DIRECTION);
         buf.extend_from_slice(&x.to_le_bytes());
@@ -978,7 +977,7 @@ impl CoordLayout {
 
     /// Position + direction + position (e.g., future entity types where
     /// the 3rd triplet's magnitude carries meaning).
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "kept for entity types whose third triplet carries a magnitude")]
     const POS_DIR_POS: Self = Self {
         steps: &[
             Some(tags::POSITION),
@@ -1818,7 +1817,7 @@ fn read_length_string(data: &[u8], pos: usize) -> Result<(String, usize), SabErr
         return Err(SabError::UnexpectedEof);
     }
     let s = std::str::from_utf8(&data[start..start + len])
-        .map_err(|_| SabError::InvalidString)?
+        .map_err(|_not_utf8| SabError::InvalidString)?
         .to_string();
     Ok((s, start + len))
 }
@@ -1853,7 +1852,7 @@ fn read_tagged_string(data: &[u8], pos: &mut usize) -> Result<String, SabError> 
         return Err(SabError::UnexpectedEof);
     }
     let value = std::str::from_utf8(&data[prefix_end..end])
-        .map_err(|_| SabError::InvalidString)?
+        .map_err(|_not_utf8| SabError::InvalidString)?
         .to_string();
     *pos = end;
     Ok(value)

@@ -29,6 +29,7 @@ mod stormwater;
 pub(crate) mod style;
 mod subassembly;
 mod tin;
+pub(crate) mod tin_cut;
 mod survey;
 mod parcel_segments;
 mod segment_labels;
@@ -66,6 +67,7 @@ pub use survey::{SurveyFigure, SurveyFigureGeometry, SvFigureCurveCache};
 pub use view_frames::{MatchLine, MatchLineGeometry, SectionSheetFrame, SheetGeometry, ViewFrame, ViewFrameGeometry};
 pub use topology::{FeatureStyleRoot, LotLineAttachment, Topology, TopologyVertex};
 pub use grid::{grid_file_member, ElevationLimits, GridColumn, GridSurface, FILE_NODES};
+pub use tin_cut::{cut_triangles, SectionPoint};
 pub use tin::{TinBoundaryType, TinBreaklineType, TinCrossingElevation, TinDefinition, TinLines, TinOperation, TinSurface, TinTriangle, TinVertex};
 
 use super::arch::{ArchEntityData, ArchObject};
@@ -599,7 +601,7 @@ impl ArchEntityData {
     /// [`Self::alignment_station_equations`] and
     /// [`Self::alignment_design_speeds`] with the identifiers of their
     /// anchors.
-    #[allow(clippy::type_complexity)]
+    #[expect(clippy::type_complexity, reason = "a tuple of results that its callers destructure at once")]
     pub(crate) fn alignment_timing_with_ids(&self) -> Option<(Vec<(StationEquation, [u8; 16])>, Vec<(DesignSpeed, [u8; 16])>)> {
         let (first, last) = self.alignment_station_range()?;
         let (data, start, end) = self.main_stream()?;

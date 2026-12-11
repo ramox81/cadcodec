@@ -222,6 +222,7 @@ pub struct MTextData {
     pub background_scale: f64,
     pub background_color: Color,
     pub background_transparency: i32,
+    pub frame_fill_properties: bool,
     pub is_annotative: bool,
     pub column_type: i16,
     pub column_count: i32,
@@ -1796,6 +1797,7 @@ fn read_mtext_layout(
         background_scale,
         background_color,
         background_transparency,
+        frame_fill_properties: frame_fill_properties && (background_flags & 0x11) == 0x10,
         is_annotative,
         column_type,
         column_count,
@@ -4520,6 +4522,7 @@ pub(crate) fn read_embedded_mtext(
         background_scale,
         background_color,
         background_transparency,
+        frame_fill_properties: false,
         is_annotative: !is_not_annotative,
         column_type,
         column_count,
@@ -6239,7 +6242,6 @@ pub fn read_surface(
 /// 3BD points…, B transform_present [+ axes/translation/scale/flags].
 /// The wireframe block of an ACIS entity: the point, the isolines, the wires
 /// and the silhouettes. `wide_color` reads each wire colour as a BL.
-#[allow(clippy::type_complexity)]
 fn read_wireframe(
     reader: &mut DwgMergedReader,
     version: DwgVersion,
@@ -7093,7 +7095,7 @@ mod tests {
                         "{dxf:?} shift {shift} size {size}"
                     );
                     assert_eq!(reader.main_remaining_bits(), 0);
-                    assert!(reader.check_error().is_ok());
+                    reader.check_error().unwrap();
                 }
             }
         }
